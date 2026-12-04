@@ -48,11 +48,16 @@ export default function ForgotPasswordPage() {
   // Reset token returned after OTP verify
   const [resetToken, setResetToken] = useState('');
 
-  // Resend cooldown
+  // Resend cooldown & submit lock
   const [cooldown,   setCooldown]   = useState(0);
   const cooldownRef  = useRef(null);
+  const submittingRef = useRef(false);
+  const redirectTimerRef = useRef(null);
 
-  useEffect(() => () => clearInterval(cooldownRef.current), []);
+  useEffect(() => () => {
+    clearInterval(cooldownRef.current);
+    clearTimeout(redirectTimerRef.current);
+  }, []);
 
   // OTP input refs for auto-advance
   const otpRefs = useRef([]);
@@ -74,8 +79,10 @@ export default function ForgotPasswordPage() {
   // ── Step 1 — Send OTP ─────────────────────────────────────────────────────
   async function handleSendOtp(e) {
     e.preventDefault();
+    if (loading || submittingRef.current) return;
     clearMsgs();
     if (!email.trim()) { setError('Please enter your registered email or Employee ID.'); return; }
+    submittingRef.current = true;
     setLoading(true);
     try {
       await api.post('/auth/forgot-password', { email: email.trim(), expectedRole: 'ADMIN' });
@@ -85,6 +92,7 @@ export default function ForgotPasswordPage() {
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to send OTP. Please try again.');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -92,26 +100,35 @@ export default function ForgotPasswordPage() {
   // ── Step 2 — Verify OTP ───────────────────────────────────────────────────
   async function handleVerifyOtp(e) {
     e.preventDefault();
+    if (loading || submittingRef.current) return;
     clearMsgs();
     const otpStr = otp.join('');
     if (otpStr.length < 6) { setError('Please enter all 6 digits of the OTP.'); return; }
+    submittingRef.current = true;
     setLoading(true);
     try {
       const res = await api.post('/auth/verify-otp', { email: email.trim(), otp: otpStr, expectedRole: 'ADMIN' });
+      if (!res.data?.success || !res.data?.resetToken) {
+        setError(res.data?.message || 'Invalid or expired OTP. Please try again.');
+        return;
+      }
       if (res.data?.email) setEmail(res.data.email);
-      setResetToken(res.data?.resetToken || '');
-      setSuccess('OTP verified! Now set your new password.');
+      setResetToken(res.data.resetToken);
+      setError('');
+      setSuccess('Verification code confirmed! Now enter your new password.');
       setStep(STEP_RESET);
     } catch (err) {
       setError(err.response?.data?.message || 'Invalid or expired OTP. Please try again.');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
 
   async function handleResendOtp() {
-    if (cooldown > 0) return;
+    if (cooldown > 0 || loading || submittingRef.current) return;
     clearMsgs();
+    submittingRef.current = true;
     setLoading(true);
     try {
       await api.post('/auth/forgot-password', { email: email.trim(), expectedRole: 'ADMIN' });
@@ -122,6 +139,7 @@ export default function ForgotPasswordPage() {
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to resend OTP.');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -129,22 +147,33 @@ export default function ForgotPasswordPage() {
   // ── Step 3 — Reset Password ───────────────────────────────────────────────
   async function handleResetPassword(e) {
     e.preventDefault();
+    if (loading || submittingRef.current) return;
     clearMsgs();
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
-    if (password !== confirm) { setError('Passwords do not match.'); return; }
+    if (!resetToken) { setError('Please verify your OTP first.'); return; }
+    if (password.trim().length < 6) { setError('Password must be at least 6 characters.'); return; }
+    if (!confirm || password !== confirm) { setError('Passwords do not match.'); return; }
+    submittingRef.current = true;
     setLoading(true);
     try {
-      await api.post('/auth/reset-password', {
+      const res = await api.post('/auth/reset-password', {
         email: email.trim(),
         resetToken,
         newPassword: password,
         confirmPassword: confirm,
         expectedRole: 'ADMIN',
       });
+      if (!res.data?.success) {
+        setError(res.data?.message || 'Failed to reset password.');
+        return;
+      }
+      setError('');
+      setSuccess('Password reset successfully');
       setStep(STEP_DONE);
+      redirectTimerRef.current = setTimeout(() => navigate(loginPath), 2000);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to reset password. The link may have expired.');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
