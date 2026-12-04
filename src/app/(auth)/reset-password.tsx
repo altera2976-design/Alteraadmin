@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, ImageBackground } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +24,11 @@ export default function ResetPasswordScreen() {
   const [error, setError] = useState('');
   const [successInfo, setSuccessInfo] = useState('');
 
+  // Synchronous locks to prevent duplicate API requests on rapid taps
+  const verifyingRef = useRef(false);
+  const resettingRef = useRef(false);
+  const resendingRef = useRef(false);
+
   // 60-second cooldown timer for Resend OTP
   useEffect(() => {
     let timer: any;
@@ -38,12 +43,14 @@ export default function ResetPasswordScreen() {
   }, [countdown]);
 
   const handleResendOtp = async () => {
-    if (countdown > 0 || resendingOtp) return;
+    if (countdown > 0 || resendingOtp || resendingRef.current) return;
     if (!email) {
       setError('Email address is missing. Please go back and try again.');
+      setSuccessInfo('');
       return;
     }
 
+    resendingRef.current = true;
     setResendingOtp(true);
     setError('');
     setSuccessInfo('');
@@ -54,6 +61,8 @@ export default function ResetPasswordScreen() {
         setCountdown(60);
         setIsOtpVerified(false);
         setResetToken(null);
+        setOtp('');
+        setSuccessInfo('A new 6-digit verification code has been sent to your email.');
         Alert.alert('OTP Sent', 'A new 6-digit verification code has been sent to your email.');
       } else {
         setError(res.message || 'Failed to resend verification code.');
@@ -61,81 +70,116 @@ export default function ResetPasswordScreen() {
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to resend verification code. Please try again.');
     } finally {
+      resendingRef.current = false;
       setResendingOtp(false);
     }
   };
 
   const handleVerifyOtp = async () => {
+    if (verifyingOtp || verifyingRef.current || isOtpVerified) return;
+
     if (!otp.trim()) {
       setError('Please enter the 6-digit OTP code.');
+      setSuccessInfo('');
       return;
     }
     if (otp.trim().length !== 6) {
       setError('OTP must be exactly 6 digits.');
+      setSuccessInfo('');
       return;
     }
 
+    verifyingRef.current = true;
     setVerifyingOtp(true);
     setError('');
     setSuccessInfo('');
 
     try {
       const res = await authService.verifyOtp(email as string, otp.trim());
-      if (res.success) {
+      if (res.success && res.resetToken) {
+        setError('');
         setIsOtpVerified(true);
         if (res.email) {
           setVerifiedEmail(res.email);
         }
-        if (res.resetToken) {
-          setResetToken(res.resetToken);
-        }
+        setResetToken(res.resetToken);
         setSuccessInfo('Verification code confirmed! Now enter your new password.');
       } else {
+        setIsOtpVerified(false);
+        setResetToken(null);
+        setSuccessInfo('');
         setError(res.message || 'Invalid or expired OTP.');
       }
     } catch (err: any) {
+      setIsOtpVerified(false);
+      setResetToken(null);
+      setSuccessInfo('');
       setError(err?.response?.data?.message || 'Invalid or expired verification code.');
     } finally {
+      verifyingRef.current = false;
       setVerifyingOtp(false);
     }
   };
 
   const handleResetPassword = async () => {
-    if (!isOtpVerified && !otp.trim()) {
-      setError('Please enter the 6-digit OTP sent to your email.');
+    if (loading || resettingRef.current) return;
+
+    if (!isOtpVerified || !resetToken) {
+      setSuccessInfo('');
+      setError('Please verify your 6-digit OTP first.');
       return;
     }
-    if (newPassword.length < 6) {
+    if (newPassword.trim().length < 6) {
+      setSuccessInfo('');
       setError('New password must be at least 6 characters long.');
       return;
     }
-    if (confirmPassword && newPassword !== confirmPassword) {
+    if (!confirmPassword || newPassword !== confirmPassword) {
+      setSuccessInfo('');
       setError('New password and confirm password do not match.');
       return;
     }
 
+    resettingRef.current = true;
     setLoading(true);
     setError('');
+    setSuccessInfo('');
 
     try {
       const targetEmail = verifiedEmail || (email as string);
       const res = await authService.resetPassword(
         targetEmail,
-        isOtpVerified ? undefined : otp.trim(),
+        undefined,
         newPassword,
-        resetToken || undefined,
-        confirmPassword || undefined
+        resetToken,
+        confirmPassword
       );
       if (res.success) {
-        Alert.alert('Success', 'Your password has been reset successfully. You can now login.');
-        // Navigate back to login screen with the email pre-filled
-        router.replace({ pathname: '/(auth)/login', params: { registeredEmail: targetEmail } });
+        setError('');
+        setSuccessInfo('Password reset successfully');
+        Alert.alert('Success', 'Password reset successfully', [
+          {
+            text: 'OK',
+            onPress: () =>
+              router.replace({
+                pathname: '/(auth)/login',
+                params: { registeredEmail: targetEmail },
+              }),
+          },
+        ]);
+        // Also redirect automatically in case alert is dismissed or on web
+        if (Platform.OS === 'web') {
+          router.replace({ pathname: '/(auth)/login', params: { registeredEmail: targetEmail } });
+        }
       } else {
+        setSuccessInfo('');
         setError(res.message || 'Failed to reset password.');
       }
     } catch (err: any) {
+      setSuccessInfo('');
       setError(err?.response?.data?.message || 'Something went wrong. Please try again.');
     } finally {
+      resettingRef.current = false;
       setLoading(false);
     }
   };

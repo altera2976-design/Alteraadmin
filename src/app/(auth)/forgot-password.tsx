@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, ImageBackground } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,13 +10,17 @@ export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const requestingRef = useRef(false);
 
   const handleRequestOtp = async () => {
+    if (loading || requestingRef.current) return;
+
     if (!email.trim()) {
       setError('Please enter your registered email or Employee ID');
       return;
     }
 
+    requestingRef.current = true;
     setLoading(true);
     setError('');
 
@@ -31,6 +35,7 @@ export default function ForgotPasswordScreen() {
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Something went wrong. Please try again.');
     } finally {
+      requestingRef.current = false;
       setLoading(false);
     }
   };
