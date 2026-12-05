@@ -9,6 +9,7 @@ import {
 } from "react";
 import { AppState, AppStateStatus } from "react-native";
 import { STORAGE_KEYS } from "../constants/config";
+import { setOnSessionExpired } from "../services/api";
 import { authService, User, EmployeeAppPermissions } from "../services/authService";
 import { getSocket } from "../services/socket";
 
@@ -78,14 +79,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: any) {
       console.warn("⚠️ Failed to refresh employee app permissions:", err?.message || err);
       if (err?.response?.status === 401) {
-        console.warn("⚠️ [SECURITY] Token expired or invalid. Logging out.");
-        SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN).catch(() => {});
-        SecureStore.deleteItemAsync(STORAGE_KEYS.USER).catch(() => {});
-        setToken(null);
-        setUser(null);
+        // Only clear React state if api interceptor exhausted refresh and cleared SecureStore
+        const remainingToken = await SecureStore.getItemAsync(STORAGE_KEYS.TOKEN).catch(() => null);
+        if (!remainingToken) {
+          console.warn("⚠️ [SECURITY] Session expired. Logging out.");
+          setToken(null);
+          setUser(null);
+        } else if (remainingToken !== token) {
+          setToken(remainingToken);
+        }
       }
     }
     return null;
+  }, [token]);
+
+  // Keep AuthContext state synchronized if api interceptor clears an unrecoverable expired session
+  useEffect(() => {
+    setOnSessionExpired(() => {
+      setToken(null);
+      setUser(null);
+    });
+    return () => setOnSessionExpired(null);
   }, []);
 
   // Securely restore session from SecureStore on app launch
@@ -161,16 +175,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const response = await authService.login(cleanEmail, password);
     const normalized = normalizeUser(response.user)!;
     await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, response.token);
+    if (response.refreshToken) {
+      await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, response.refreshToken);
+    }
     await SecureStore.setItemAsync(
       STORAGE_KEYS.USER,
       JSON.stringify(normalized)
     );
     setToken(response.token);
     setUser(normalized);
-    // Fetch fresh permissions after login
-    setTimeout(() => {
-      refreshPermissions();
-    }, 100);
   };
 
   const googleLogin = async (idToken: string) => {
@@ -178,15 +191,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (response.token && response.user) {
       const normalized = normalizeUser(response.user)!;
       await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, response.token);
+      if (response.refreshToken) {
+        await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, response.refreshToken);
+      }
       await SecureStore.setItemAsync(
         STORAGE_KEYS.USER,
         JSON.stringify(normalized)
       );
       setToken(response.token);
       setUser(normalized);
-      setTimeout(() => {
-        refreshPermissions();
-      }, 100);
     }
   };
 
@@ -201,15 +214,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (response.token && response.user) {
       const normalized = normalizeUser(response.user)!;
       await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, response.token);
+      if (response.refreshToken) {
+        await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, response.refreshToken);
+      }
       await SecureStore.setItemAsync(
         STORAGE_KEYS.USER,
         JSON.stringify(normalized)
       );
       setToken(response.token);
       setUser(normalized);
-      setTimeout(() => {
-        refreshPermissions();
-      }, 100);
     }
   };
 
@@ -243,7 +256,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     try {
+      const rt = await SecureStore.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN).catch(() => null);
+      if (rt) {
+        authService.logoutSession(rt).catch(() => {});
+      }
       await SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN);
+      await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
       await SecureStore.deleteItemAsync(STORAGE_KEYS.USER);
     } catch (err) {
       console.error("Error clearing SecureStore on logout:", err);

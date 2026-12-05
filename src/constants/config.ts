@@ -58,6 +58,7 @@ export const GOOGLE_WEB_CLIENT_ID =
 
 export const STORAGE_KEYS = {
   TOKEN: "ems_auth_token",
+  REFRESH_TOKEN: "ems_refresh_token",
   USER: "ems_user_data",
 } as const;
 

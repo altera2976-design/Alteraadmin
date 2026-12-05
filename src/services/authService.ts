@@ -44,6 +44,7 @@ export interface User {
 export interface LoginResponse {
   success: boolean;
   token: string;
+  refreshToken?: string;
   user: User;
   message: string;
 }
@@ -101,6 +102,14 @@ export const authService = {
   googleLogin: async (idToken: string): Promise<LoginResponse> => {
     const res = await api.post<LoginResponse>('/auth/google', { idToken });
     return res.data;
+  },
+
+  logoutSession: async (refreshToken?: string | null): Promise<void> => {
+    try {
+      await api.post('/auth/logout', refreshToken ? { refreshToken } : {});
+    } catch {
+      // Best-effort revocation
+    }
   },
 
   forgotPassword: async (email: string, expectedRole?: string): Promise<{ success: boolean; message: string }> => {
