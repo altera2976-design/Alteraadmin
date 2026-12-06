@@ -9,12 +9,12 @@ export const getSocket = () => {
     console.log("🔗 Attempting Socket.IO connection to:", socketUrl);
     socket = io(socketUrl, {
       autoConnect: true,
-      transports: ["websocket"],
-      upgrade: false,
+      transports: ["polling", "websocket"],
+      upgrade: true,
       reconnection: true,
       reconnectionAttempts: 20,
       reconnectionDelay: 2000,
-      timeout: 15000,
+      timeout: 20000,
     });
 
     socket.on("connect", () => {

@@ -30,6 +30,7 @@ import {
   PayrollSummary,
   payrollService,
 } from "../../services/payrollService";
+import { getSocket } from "../../services/socket";
 import {
   downloadPayslipPdf,
   formatINR,
@@ -56,7 +57,7 @@ const MONTH_NAMES = [
 export default function SalaryScreen() {
   const router = useRouter();
   const { user, logout } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
 
   // ── Mode Switch: 'my' | 'admin' ────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<"my" | "admin">(
@@ -71,6 +72,15 @@ export default function SalaryScreen() {
 
   // ── State for Employee Payroll View ─────────────────────────────────────────
   const [myRecord, setMyRecord] = useState<PayrollRecord | null>(null);
+  const [myAdvanceSummary, setMyAdvanceSummary] = useState<{
+    totalAdvanceReceived: number;
+    totalRecoverableAdvance: number;
+    totalNonRecoverablePayment: number;
+    totalRecovered: number;
+    outstandingBalance: number;
+    advanceRecoveredThisMonth: number;
+    transactions: any[];
+  } | null>(null);
 
   // ── State for Admin Payroll View ────────────────────────────────────────────
   const [payrollList, setPayrollList] = useState<PayrollRecord[]>([]);
@@ -180,6 +190,15 @@ export default function SalaryScreen() {
   const loadPayroll = useCallback(
     async (forceRecalculate = false) => {
       try {
+        if (!isAdmin || activeTab === "my") {
+          const myRes = await payrollService.getMySummary(selectedMonth);
+          if (myRes?.success) {
+            setMyRecord(myRes.payroll || null);
+            setMyAdvanceSummary(myRes.advanceSummary || null);
+          }
+          if (!isAdmin) return;
+        }
+
         const res = await payrollService.calculate(
           selectedMonth,
           forceRecalculate,
@@ -188,25 +207,13 @@ export default function SalaryScreen() {
           setPayrollList(res.payroll || []);
           setSummary(res.summary || null);
 
-          // Find current user's record
-          if (user?._id) {
+          if (user?._id && !myRecord) {
             const userRec = res.payroll.find(
               (p) =>
                 (p.userId?._id || p.userId) === user._id ||
                 p.employee?._id === user._id,
             );
-            setMyRecord(
-              userRec || (res.payroll.length === 1 ? res.payroll[0] : {
-                _id: "dummy",
-                employee: user,
-                status: "DRAFT",
-                netSalary: user?.salary || 0,
-                earnings: { basic: user?.salary || 0, hra: 0, allowances: 0, grossSalary: user?.salary || 0, overtimeAmount: 0, overtimeRate: 0, bonus: 0 },
-                deductions: { unpaidLeaveDeduction: 0, halfDayDeduction: 0, pf: 0, esi: 0, profTax: 0, tds: 0, advance: 0, totalDeductions: 0 },
-                attendanceSummary: { presentDays: 0, workingDays: 30, halfDays: 0, unpaidLeave: 0, paidLeave: 0, overtimeHours: 0, totalCalendarDays: 30 },
-                proRata: { isProRata: false, notes: "Estimated default template" }
-              } as any)
-            );
+            if (userRec) setMyRecord(userRec);
           }
         }
       } catch (error: any) {
@@ -220,8 +227,27 @@ export default function SalaryScreen() {
         }
       }
     },
-    [selectedMonth, user?._id, handleAuthError],
+    [selectedMonth, user?._id, isAdmin, activeTab, handleAuthError],
   );
+
+  // Real-time Socket.IO sync for advance updates, payroll approvals & payments
+  useEffect(() => {
+    const socket = getSocket();
+    const handleSync = (payload?: any) => {
+      if (payload?.employeeId && user?._id && payload.employeeId !== user._id && !isAdmin) {
+        return;
+      }
+      loadPayroll(false);
+    };
+    socket.on("advance_updated", handleSync);
+    socket.on("payroll_approved", handleSync);
+    socket.on("salary_paid", handleSync);
+    return () => {
+      socket.off("advance_updated", handleSync);
+      socket.off("payroll_approved", handleSync);
+      socket.off("salary_paid", handleSync);
+    };
+  }, [loadPayroll, user?._id, isAdmin]);
 
   // Load config on mount
   useEffect(() => {
@@ -641,6 +667,9 @@ export default function SalaryScreen() {
                   {myRecord.proRata?.isProRata
                     ? myRecord.proRata.notes
                     : `Pay Period: ${currentMonthLabel}`}
+                  {myRecord.payment?.paymentStatus === "PAID"
+                    ? ` • Paid via ${myRecord.payment.paymentMethod || "Bank"}`
+                    : ""}
                 </Text>
               </View>
 
@@ -657,19 +686,19 @@ export default function SalaryScreen() {
 
               {/* Attendance Statistics Grid */}
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Attendance Performance</Text>
+                <Text style={styles.cardTitle}>Attendance &amp; Overtime Summary</Text>
                 <View style={styles.attGrid}>
-                  <View style={styles.attBox}>
-                    <Text style={styles.attVal}>
-                      {myRecord.attendanceSummary?.totalCalendarDays ?? 30}
-                    </Text>
-                    <Text style={styles.attLbl}>Days in Month</Text>
-                  </View>
                   <View style={styles.attBox}>
                     <Text style={[styles.attVal, { color: "#7A131A" }]}>
                       {myRecord.attendanceSummary?.presentDays ?? 0}
                     </Text>
                     <Text style={styles.attLbl}>Present Days</Text>
+                  </View>
+                  <View style={styles.attBox}>
+                    <Text style={[styles.attVal, { color: "#EF4444" }]}>
+                      {myRecord.attendanceSummary?.absentDays ?? 0}
+                    </Text>
+                    <Text style={styles.attLbl}>Absent Days</Text>
                   </View>
                   <View style={styles.attBox}>
                     <Text style={[styles.attVal, { color: "#F59E0B" }]}>
@@ -678,23 +707,53 @@ export default function SalaryScreen() {
                     <Text style={styles.attLbl}>Half Days</Text>
                   </View>
                   <View style={styles.attBox}>
+                    <Text style={[styles.attVal, { color: "#15803D" }]}>
+                      {myRecord.attendanceSummary?.paidLeave ?? 0}
+                    </Text>
+                    <Text style={styles.attLbl}>Paid Leave</Text>
+                  </View>
+                  <View style={styles.attBox}>
                     <Text style={[styles.attVal, { color: "#EF4444" }]}>
                       {myRecord.attendanceSummary?.unpaidLeave ?? 0}
                     </Text>
                     <Text style={styles.attLbl}>Unpaid Leave</Text>
                   </View>
                   <View style={styles.attBox}>
-                    <Text style={[styles.attVal, { color: "#7A131A" }]}>
-                      {myRecord.attendanceSummary?.paidLeave ?? 0}
-                    </Text>
-                    <Text style={styles.attLbl}>Paid Leave</Text>
-                  </View>
-                  <View style={styles.attBox}>
                     <Text style={styles.attVal}>
                       {myRecord.attendanceSummary?.overtimeHours ?? 0} hrs
                     </Text>
-                    <Text style={styles.attLbl}>Overtime</Text>
+                    <Text style={styles.attLbl}>OT Hours</Text>
                   </View>
+                </View>
+              </View>
+
+              {/* Advance Payment & Recovery Synchronization Card */}
+              <View style={styles.card}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Advance &amp; Recovery Summary</Text>
+                  <TouchableOpacity onPress={() => router.push("/(app)/transactions")}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#7A131A" }}>
+                      View Advance History →
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>Total Advance Received</Text>
+                  <Text style={styles.tableVal}>
+                    {formatINR(myAdvanceSummary?.totalAdvanceReceived ?? myRecord.advanceSummary?.totalAdvanceReceived ?? 0)}
+                  </Text>
+                </View>
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>Advance Recovered This Month</Text>
+                  <Text style={[styles.tableVal, { color: "#0369A1" }]}>
+                    {formatINR(myRecord.deductions?.advance ?? myAdvanceSummary?.advanceRecoveredThisMonth ?? 0)}
+                  </Text>
+                </View>
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>Outstanding Advance Balance</Text>
+                  <Text style={[styles.tableVal, { color: "#B91C1C", fontWeight: "700" }]}>
+                    {formatINR(myAdvanceSummary?.outstandingBalance ?? myRecord.advanceSummary?.outstandingAdvanceBalanceAfter ?? 0)}
+                  </Text>
                 </View>
               </View>
 
@@ -717,33 +776,30 @@ export default function SalaryScreen() {
                 </View>
                 <View style={styles.tableRow}>
                   <Text style={styles.tableLbl}>
-                    Special & Travel Allowances
+                    Applicable Allowances
                   </Text>
                   <Text style={styles.tableVal}>
                     {formatINR(myRecord.earnings?.allowances)}
                   </Text>
                 </View>
-                {(myRecord.earnings?.overtimeAmount || 0) > 0 && (
-                  <View style={styles.tableRow}>
-                    <Text style={styles.tableLbl}>
-                      Overtime ({myRecord.attendanceSummary?.overtimeHours} hrs
-                      @ ₹{myRecord.earnings?.overtimeRate}/hr)
-                    </Text>
-                    <Text style={[styles.tableVal, { color: "#7A131A" }]}>
-                      +{formatINR(myRecord.earnings?.overtimeAmount)}
-                    </Text>
-                  </View>
-                )}
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>
+                    OT Payment ({myRecord.attendanceSummary?.overtimeHours ?? 0} hrs)
+                  </Text>
+                  <Text style={[styles.tableVal, { color: "#15803D" }]}>
+                    +{formatINR(myRecord.earnings?.overtimeAmount || 0)}
+                  </Text>
+                </View>
                 {(myRecord.earnings?.bonus || 0) > 0 && (
                   <View style={styles.tableRow}>
                     <Text style={styles.tableLbl}>Performance Bonus</Text>
-                    <Text style={[styles.tableVal, { color: "#7A131A" }]}>
+                    <Text style={[styles.tableVal, { color: "#15803D" }]}>
                       +{formatINR(myRecord.earnings?.bonus)}
                     </Text>
                   </View>
                 )}
                 <View style={[styles.tableRow, styles.subtotalRow]}>
-                  <Text style={styles.subtotalLbl}>Total Gross Earnings</Text>
+                  <Text style={styles.subtotalLbl}>Gross Earnings</Text>
                   <Text style={styles.subtotalVal}>
                     {formatINR(myRecord.earnings?.grossSalary)}
                   </Text>
@@ -751,18 +807,40 @@ export default function SalaryScreen() {
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Deductions Breakdown</Text>
-                {(myRecord.deductions?.unpaidLeaveDeduction || 0) > 0 && (
-                  <View style={styles.tableRow}>
-                    <Text style={styles.tableLbl}>
-                      Unpaid Absence ({myRecord.attendanceSummary?.unpaidLeave}{" "}
-                      days)
-                    </Text>
-                    <Text style={[styles.tableVal, { color: "#EF4444" }]}>
-                      -{formatINR(myRecord.deductions?.unpaidLeaveDeduction)}
-                    </Text>
-                  </View>
-                )}
+                <Text style={styles.cardTitle}>Deductions &amp; Final Payable</Text>
+                {(() => {
+                  const absentDaysCount = myRecord.attendanceSummary?.absentDays || 0;
+                  const computedAbsentDed =
+                    myRecord.absentDeduction ??
+                    Math.round(absentDaysCount * (myRecord.perDaySalary || 0));
+                  const unpaidDedTotal = myRecord.deductions?.unpaidLeaveDeduction || 0;
+                  const absentDisplay = Math.min(unpaidDedTotal, computedAbsentDed);
+                  const leaveOnlyDisplay = Math.max(0, unpaidDedTotal - absentDisplay);
+                  return (
+                    <>
+                      {absentDisplay > 0 && (
+                        <View style={styles.tableRow}>
+                          <Text style={styles.tableLbl}>
+                            Absent Deduction ({absentDaysCount} days)
+                          </Text>
+                          <Text style={[styles.tableVal, { color: "#EF4444" }]}>
+                            -{formatINR(absentDisplay)}
+                          </Text>
+                        </View>
+                      )}
+                      {leaveOnlyDisplay > 0 && (
+                        <View style={styles.tableRow}>
+                          <Text style={styles.tableLbl}>
+                            Unpaid Leave Deduction
+                          </Text>
+                          <Text style={[styles.tableVal, { color: "#EF4444" }]}>
+                            -{formatINR(leaveOnlyDisplay)}
+                          </Text>
+                        </View>
+                      )}
+                    </>
+                  );
+                })()}
                 {(myRecord.deductions?.halfDayDeduction || 0) > 0 && (
                   <View style={styles.tableRow}>
                     <Text style={styles.tableLbl}>
@@ -806,20 +884,32 @@ export default function SalaryScreen() {
                     </Text>
                   </View>
                 )}
-                {(myRecord.deductions?.advance || 0) > 0 && (
-                  <View style={styles.tableRow}>
-                    <Text style={styles.tableLbl}>Salary Advance</Text>
-                    <Text style={[styles.tableVal, { color: "#EF4444" }]}>
-                      -{formatINR(myRecord.deductions?.advance)}
-                    </Text>
-                  </View>
-                )}
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>Recoverable Advance Recovery</Text>
+                  <Text style={[styles.tableVal, { color: "#0369A1" }]}>
+                    -{formatINR(myRecord.deductions?.advance || 0)}
+                  </Text>
+                </View>
                 <View style={[styles.tableRow, styles.subtotalRow]}>
                   <Text style={[styles.subtotalLbl, { color: "#EF4444" }]}>
                     Total Deductions
                   </Text>
                   <Text style={[styles.subtotalVal, { color: "#EF4444" }]}>
                     -{formatINR(myRecord.deductions?.totalDeductions)}
+                  </Text>
+                </View>
+                <View style={[styles.tableRow, styles.subtotalRow, { marginTop: 4 }]}>
+                  <Text style={styles.subtotalLbl}>Final Payable Salary</Text>
+                  <Text style={[styles.subtotalVal, { color: "#15803D" }]}>
+                    {formatINR(myRecord.netSalary)}
+                  </Text>
+                </View>
+                <View style={styles.tableRow}>
+                  <Text style={styles.tableLbl}>Salary Payment Status</Text>
+                  <Text style={[styles.tableVal, { color: myRecord.status === "PAID" ? "#15803D" : "#7A131A" }]}>
+                    {myRecord.payment?.paymentStatus === "PAID"
+                      ? `PAID (${myRecord.payment.paymentMethod || "Bank"})`
+                      : myRecord.status}
                   </Text>
                 </View>
               </View>

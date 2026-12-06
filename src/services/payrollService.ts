@@ -56,6 +56,28 @@ export interface PayrollRecord {
   earnings: PayrollEarnings;
   deductions: PayrollDeductions;
   netSalary: number;
+  absentDeduction?: number;
+  advanceOverrideAmount?: number | null;
+  recoveryFinalized?: boolean;
+  advanceSummary?: {
+    totalAdvanceReceived: number;
+    totalRecoverableAdvance: number;
+    totalNonRecoverablePayment: number;
+    totalRecoveredPreviously: number;
+    advanceRecoveredThisMonth: number;
+    outstandingAdvanceBalanceBefore: number;
+    outstandingAdvanceBalanceAfter: number;
+    recoveries?: Array<{
+      transactionId: string;
+      payrollReference: string;
+      advanceAmount: number;
+      recoveredAmount: number;
+      remainingBalanceAfter: number;
+      recoveryMode: string;
+      transactionDate?: string;
+      remarks?: string;
+    }>;
+  };
   proRata?: {
     isProRata: boolean;
     joiningDate?: string;
@@ -143,6 +165,33 @@ export const payrollService = {
         month,
         ...(recalculate ? { recalculate: "true" } : {}),
       },
+    });
+    return res.data;
+  },
+
+  /**
+   * Employee App: get logged-in employee's complete salary & advance breakdown
+   */
+  getMySummary: async (
+    month?: string,
+  ): Promise<{
+    success: boolean;
+    month: string;
+    employee: any;
+    payroll: PayrollRecord;
+    advanceSummary: {
+      totalAdvanceReceived: number;
+      totalRecoverableAdvance: number;
+      totalNonRecoverablePayment: number;
+      totalRecovered: number;
+      outstandingBalance: number;
+      advanceRecoveredThisMonth: number;
+      transactions: any[];
+    };
+    recentPayrolls: PayrollRecord[];
+  }> => {
+    const res = await api.get("/payroll/my-summary", {
+      params: month ? { month } : undefined,
     });
     return res.data;
   },

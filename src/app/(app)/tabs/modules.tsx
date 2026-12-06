@@ -76,11 +76,11 @@ export default function ModulesScreen() {
     },
     {
       id: "transactions",
-      title: "Transactions",
-      subtitle: "Income & Expenses",
+      title: isAdmin ? "Transactions" : "My Advances",
+      subtitle: isAdmin ? "Income & Expenses" : "Advances & Balance",
       icon: "card-outline",
       route: "/(app)/transactions",
-      adminOnly: true,
+      adminOnly: false,
     },
     {
       id: "reports",

@@ -18,13 +18,16 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { THEME } from "../../constants/theme";
 import { useAuth } from "../../context/AuthContext";
 import {
+    AdvanceSummary,
     createTransaction,
+    getMyAdvances,
     getTransactions,
     getTransactionSummary,
     refundTransaction,
     TransactionDoc,
     TransactionSummary,
 } from "../../services/transactionApi";
+import { getSocket } from "../../services/socket";
 
 function formatINR(amount: number) {
   return new Intl.NumberFormat("en-IN", {
@@ -82,6 +85,8 @@ export default function TransactionsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [transactions, setTransactions] = useState<TransactionDoc[]>([]);
   const [summary, setSummary] = useState<TransactionSummary | null>(null);
+  const [advanceSummary, setAdvanceSummary] = useState<AdvanceSummary | null>(null);
+  const [empRecoveryFilter, setEmpRecoveryFilter] = useState<string>("ALL");
 
   // Filters
   const [search, setSearch] = useState("");
@@ -113,11 +118,19 @@ export default function TransactionsScreen() {
   const [isRefunding, setIsRefunding] = useState(false);
 
   const loadData = async (isRefresh = false) => {
-    if (!isAdmin) return;
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
 
     try {
+      if (!isAdmin) {
+        const res = await getMyAdvances();
+        if (res.success) {
+          setTransactions(res.data || []);
+          setAdvanceSummary(res.summary || null);
+        }
+        return;
+      }
+
       const params: Record<string, any> = {};
       if (search.trim()) params.search = search.trim();
       if (selectedStatus !== "ALL") params.status = selectedStatus;
@@ -140,12 +153,26 @@ export default function TransactionsScreen() {
   };
 
   useEffect(() => {
-    if (isAdmin) {
-      loadData();
-    } else {
-      setLoading(false);
-    }
+    loadData();
   }, [selectedStatus, selectedType, selectedMethod, isAdmin]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const handleSync = (payload?: any) => {
+      if (!isAdmin && payload?.employeeId && (user as any)?._id && payload.employeeId !== (user as any)._id) {
+        return;
+      }
+      loadData(true);
+    };
+    socket.on("advance_updated", handleSync);
+    socket.on("transaction_created", handleSync);
+    socket.on("salary_paid", handleSync);
+    return () => {
+      socket.off("advance_updated", handleSync);
+      socket.off("transaction_created", handleSync);
+      socket.off("salary_paid", handleSync);
+    };
+  }, [isAdmin, (user as any)?._id]);
 
   const handleSearchSubmit = () => {
     loadData();
@@ -311,26 +338,78 @@ export default function TransactionsScreen() {
             <Ionicons name="card-outline" size={14} color="#6B7280" />
             <Text style={styles.infoText}>
               {item.paymentMethod} •{" "}
-              {(item.type || "PAYMENT").replace("_", " ")}
+              {((item.transactionType || item.type || "PAYMENT")).replace(/_/g, " ")}
             </Text>
           </View>
+          {(item.transactionType === "Advance Payment" || item.type === "Advance Payment") && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+              <View
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 2,
+                  borderRadius: 6,
+                  backgroundColor: item.advanceRecoveryType === "NON_RECOVERABLE" ? "#FEF3C7" : "#E0F2FE",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: "700",
+                    color: item.advanceRecoveryType === "NON_RECOVERABLE" ? "#92400E" : "#0369A1",
+                  }}
+                >
+                  {item.advanceRecoveryType === "NON_RECOVERABLE" ? "Non-Recoverable Payment" : "Recoverable Advance"}
+                </Text>
+              </View>
+              {item.advanceRecoveryType !== "NON_RECOVERABLE" && (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    backgroundColor: (item.remainingBalance ?? item.amount) <= 0 ? "#DCFCE7" : "#FEE2E2",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color: (item.remainingBalance ?? item.amount) <= 0 ? "#15803D" : "#B91C1C",
+                    }}
+                  >
+                    {(item.remainingBalance ?? item.amount) <= 0
+                      ? "Recovered"
+                      : `Outstanding: ${formatINR(item.remainingBalance ?? item.amount)}`}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+          {(item.notes || item.description || item.note) ? (
+            <View style={styles.infoRow}>
+              <Ionicons name="chatbubble-ellipses-outline" size={14} color="#6B7280" />
+              <Text style={styles.infoText} numberOfLines={2}>
+                {item.notes || item.description || item.note}
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.infoRow}>
             <Ionicons name="time-outline" size={14} color="#6B7280" />
-            <Text style={styles.infoText}>{formatDate(item.createdAt)}</Text>
+            <Text style={styles.infoText}>{formatDate(item.transactionDate || item.createdAt)}</Text>
           </View>
         </View>
 
         <View style={styles.cardFooter}>
-          <Text style={styles.amountLabel}>Amount</Text>
+          <Text style={styles.amountLabel}>
+            {(item.transactionType === "Advance Payment" || item.type === "Advance Payment") && item.advanceRecoveryType !== "NON_RECOVERABLE"
+              ? `Recovered: ${formatINR(item.recoveredAmount || 0)}`
+              : "Amount"}
+          </Text>
           <Text
             style={[
               styles.amountValue,
               {
-                color:
-                  item.type?.toLowerCase().includes("refund") ||
-                  item.type?.toLowerCase().includes("expense")
-                    ? "#7A131A"
-                    : "#7A131A",
+                color: "#7A131A",
               },
             ]}
           >
@@ -342,60 +421,184 @@ export default function TransactionsScreen() {
   };
 
   if (!isAdmin) {
+    const filteredAdvances = transactions.filter((tx) => {
+      if (empRecoveryFilter === "RECOVERABLE" && tx.advanceRecoveryType === "NON_RECOVERABLE") return false;
+      if (empRecoveryFilter === "NON_RECOVERABLE" && tx.advanceRecoveryType !== "NON_RECOVERABLE") return false;
+      if (empRecoveryFilter === "PENDING" && tx.recoveryStatus !== "PENDING" && tx.recoveryStatus !== "PARTIAL") return false;
+      if (empRecoveryFilter === "RECOVERED" && tx.recoveryStatus !== "RECOVERED") return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        return (
+          (tx.transactionId || "").toLowerCase().includes(q) ||
+          (tx.notes || tx.description || "").toLowerCase().includes(q) ||
+          (tx.paymentMethod || "").toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.headerBar}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Access Denied</Text>
-          <View style={{ width: 24 }} />
+          <Text style={styles.headerTitle}>My Advance History</Text>
+          <View style={{ width: 32 }} />
         </View>
-        <View style={[styles.centerContainer, { paddingHorizontal: 24 }]}>
-          <Ionicons
-            name="lock-closed-outline"
-            size={64}
-            color={THEME.colors.primary}
-            style={{ marginBottom: 16 }}
+
+        {advanceSummary && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.summaryScroll}
+            contentContainerStyle={styles.summaryContainer}
+          >
+            <View style={[styles.summaryCard, { borderLeftColor: "#7A131A" }]}>
+              <Text style={styles.summaryLabel}>Total Received</Text>
+              <Text style={[styles.summaryValue, { color: "#7A131A" }]}>
+                {formatINR(advanceSummary.totalAdvanceReceived)}
+              </Text>
+              <Text style={styles.summarySubtext}>
+                Recoverable: {formatINR(advanceSummary.totalRecoverableAdvance)}
+              </Text>
+            </View>
+            <View style={[styles.summaryCard, { borderLeftColor: "#15803D" }]}>
+              <Text style={styles.summaryLabel}>Total Recovered</Text>
+              <Text style={[styles.summaryValue, { color: "#15803D" }]}>
+                {formatINR(advanceSummary.totalRecovered)}
+              </Text>
+              <Text style={styles.summarySubtext}>Deducted from salary</Text>
+            </View>
+            <View style={[styles.summaryCard, { borderLeftColor: "#B91C1C" }]}>
+              <Text style={styles.summaryLabel}>Outstanding Balance</Text>
+              <Text style={[styles.summaryValue, { color: "#B91C1C" }]}>
+                {formatINR(advanceSummary.outstandingBalance)}
+              </Text>
+              <Text style={styles.summarySubtext}>Remaining recoverable</Text>
+            </View>
+          </ScrollView>
+        )}
+
+        <View style={styles.searchContainer}>
+          <Ionicons name="search" size={18} color="#9CA3AF" style={{ marginRight: 8 }} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search advance ID or remarks..."
+            value={search}
+            onChangeText={setSearch}
           />
-          <Text
-            style={{
-              fontSize: 20,
-              fontWeight: "700",
-              color: "#111827",
-              marginBottom: 8,
-              textAlign: "center",
-            }}
-          >
-            Admin Access Only
-          </Text>
-          <Text
-            style={{
-              fontSize: 14,
-              color: "#6B7280",
-              textAlign: "center",
-              marginBottom: 24,
-            }}
-          >
-            Transaction history is restricted to administrators.
-          </Text>
-          <TouchableOpacity
-            style={{
-              backgroundColor: THEME.colors.primary,
-              paddingVertical: 12,
-              paddingHorizontal: 24,
-              borderRadius: 8,
-            }}
-            onPress={() => router.replace("/(app)/tabs/dashboard")}
-          >
-            <Text style={{ color: "#FFFFFF", fontWeight: "600", fontSize: 15 }}>
-              Go to Dashboard
-            </Text>
-          </TouchableOpacity>
         </View>
+
+        <View style={{ maxHeight: 40, marginBottom: 6 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillsContainer}>
+            {["ALL", "RECOVERABLE", "NON_RECOVERABLE", "PENDING", "RECOVERED"].map((f) => {
+              const isActive = empRecoveryFilter === f;
+              return (
+                <TouchableOpacity
+                  key={f}
+                  style={[styles.pill, isActive && styles.pillActive]}
+                  onPress={() => setEmpRecoveryFilter(f)}
+                >
+                  <Text style={[styles.pillText, isActive && styles.pillTextActive]}>
+                    {f.replace("_", " ")}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {loading && !refreshing ? (
+          <View style={styles.centerContainer}>
+            <ActivityIndicator size="large" color="#7A131A" />
+          </View>
+        ) : (
+          <FlatList
+            data={filteredAdvances}
+            keyExtractor={(item) => item._id}
+            renderItem={renderItem}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor="#7A131A" />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Ionicons name="wallet-outline" size={48} color="#9CA3AF" />
+                <Text style={styles.emptyTitle}>No Advance History</Text>
+                <Text style={styles.emptySub}>
+                  Any advance payments issued by Super Admin will sync here automatically.
+                </Text>
+              </View>
+            }
+          />
+        )}
+
+        {/* Detail Modal for Employee Advance */}
+        <Modal visible={modalVisible} animationType="slide" transparent>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Advance Details</Text>
+                <TouchableOpacity onPress={() => setModalVisible(false)}>
+                  <Ionicons name="close" size={24} color="#374151" />
+                </TouchableOpacity>
+              </View>
+              {selectedTxn && (
+                <ScrollView style={{ maxHeight: 460 }}>
+                  <View style={styles.modalAmountBox}>
+                    <Text style={styles.modalAmountLabel}>Advance Amount</Text>
+                    <Text style={styles.modalAmountValue}>{formatINR(selectedTxn.amount)}</Text>
+                    <View style={styles.modalBadge}>
+                      <Text style={styles.modalBadgeText}>
+                        {selectedTxn.advanceRecoveryType === "NON_RECOVERABLE"
+                          ? "NON-RECOVERABLE PAYMENT"
+                          : `RECOVERABLE • ${selectedTxn.recoveryStatus || "PENDING"}`}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Transaction ID</Text>
+                    <Text style={styles.detailVal}>{selectedTxn.transactionId}</Text>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Payment Date</Text>
+                    <Text style={styles.detailVal}>{formatDate(selectedTxn.transactionDate || selectedTxn.createdAt)}</Text>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Payment Mode</Text>
+                    <Text style={styles.detailVal}>{selectedTxn.paymentMethod}</Text>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Recovered</Text>
+                    <Text style={styles.detailVal}>{formatINR(selectedTxn.recoveredAmount || 0)}</Text>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Outstanding Balance</Text>
+                    <Text style={[styles.detailVal, { color: "#B91C1C" }]}>{formatINR(selectedTxn.remainingBalance || 0)}</Text>
+                  </View>
+                  <View style={styles.modalDetailRow}>
+                    <Text style={styles.detailLabel}>Remarks</Text>
+                    <Text style={styles.detailVal}>{selectedTxn.notes || selectedTxn.description || "—"}</Text>
+                  </View>
+                  {Array.isArray(selectedTxn.recoveryHistory) && selectedTxn.recoveryHistory.length > 0 && (
+                    <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: "#E5E7EB" }}>
+                      <Text style={{ fontWeight: "700", fontSize: 13, color: "#111827", marginBottom: 6 }}>
+                        Salary Recovery History
+                      </Text>
+                      {selectedTxn.recoveryHistory.map((h, i) => (
+                        <View key={i} style={styles.modalDetailRow}>
+                          <Text style={styles.detailLabel}>{h.month}</Text>
+                          <Text style={styles.detailVal}>-{formatINR(h.recoveredAmount)} (Bal: {formatINR(h.remainingBalanceAfter)})</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </ScrollView>
+              )}
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     );
   }

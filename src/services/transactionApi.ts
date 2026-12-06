@@ -25,7 +25,7 @@ export interface TransactionDoc {
   amount: number;
   paymentMethod: 'CASH' | 'ONLINE' | 'BANK_TRANSFER' | 'CHEQUE' | 'UPI' | 'OTHER';
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'REFUNDED' | 'CANCELLED';
-  type:
+  type?:
     | 'PAYMENT_RECEIVED'
     | 'Payment Received'
     | 'Quotation Payment'
@@ -33,13 +33,44 @@ export interface TransactionDoc {
     | 'Refund'
     | 'PAYROLL_DISBURSEMENT'
     | 'Payroll Disbursement'
+    | 'Advance Payment'
     | 'EXPENSE'
     | 'Expense'
     | 'OTHER';
+  transactionType?: string;
+  transactionDate?: string;
+  description?: string;
+  notes?: string;
   note?: string;
+  advanceRecoveryType?: 'RECOVERABLE' | 'NON_RECOVERABLE' | null;
+  recoveryMode?: 'CURRENT_PAYROLL' | 'NEXT_SALARY' | 'PARTIAL' | 'CUSTOM' | 'NONE';
+  targetPayrollMonth?: string;
+  customRecoveryAmount?: number | null;
+  recoveredAmount?: number;
+  remainingBalance?: number;
+  recoveryStatus?: 'PENDING' | 'PARTIAL' | 'RECOVERED' | 'NON_RECOVERABLE' | 'NONE';
+  recoveryHistory?: Array<{
+    payrollId?: string;
+    month?: string;
+    payrollReference?: string;
+    recoveredAmount: number;
+    remainingBalanceAfter: number;
+    recoveryMode?: string;
+    recoveredAt?: string;
+    recoveredByName?: string;
+    notes?: string;
+  }>;
   timeline?: TransactionTimeline[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface AdvanceSummary {
+  totalAdvanceReceived: number;
+  totalRecoverableAdvance: number;
+  totalNonRecoverablePayment: number;
+  totalRecovered: number;
+  outstandingBalance: number;
 }
 
 export interface TransactionSummary {
@@ -96,6 +127,66 @@ export const refundTransaction = async (id: string, reason?: string) => {
     message: string;
     data: TransactionDoc;
   }>(`/transactions/${id}/refund`, { reason });
+  return response.data;
+};
+
+export const getMyAdvances = async () => {
+  const response = await api.get<{
+    success: boolean;
+    employeeId: string;
+    employeeName: string;
+    summary: AdvanceSummary;
+    data: TransactionDoc[];
+  }>('/transactions/my-advances');
+  return response.data;
+};
+
+export const getEmployeeAdvanceSummary = async (employeeId: string) => {
+  const response = await api.get<{
+    success: boolean;
+    employee: any;
+    summary: AdvanceSummary;
+    data: TransactionDoc[];
+  }>(`/transactions/employee-advance-summary/${employeeId}`);
+  return response.data;
+};
+
+export const createEmployeeAdvance = async (payload: {
+  employeeId: string;
+  amount: number;
+  transactionDate?: string;
+  paymentMethod?: string;
+  advanceRecoveryType: 'RECOVERABLE' | 'NON_RECOVERABLE';
+  recoveryMode?: 'CURRENT_PAYROLL' | 'NEXT_SALARY' | 'PARTIAL' | 'CUSTOM';
+  targetPayrollMonth?: string;
+  customRecoveryAmount?: number;
+  remarks?: string;
+}) => {
+  const response = await api.post<{
+    success: boolean;
+    message: string;
+    data: TransactionDoc;
+    summary: AdvanceSummary;
+  }>('/transactions/employee-advance', payload);
+  return response.data;
+};
+
+export const updateAdvanceRecoverySettings = async (
+  id: string,
+  payload: {
+    advanceRecoveryType?: 'RECOVERABLE' | 'NON_RECOVERABLE';
+    recoveryMode?: string;
+    targetPayrollMonth?: string;
+    customRecoveryAmount?: number | null;
+    remarks?: string;
+  },
+) => {
+  const response = await api.patch<{
+    success: boolean;
+    message: string;
+    data: TransactionDoc;
+    summary?: AdvanceSummary;
+  }>(`/transactions/${id}/recovery-settings`, payload);
   return response.data;
 };
 
