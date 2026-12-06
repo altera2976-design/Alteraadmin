@@ -5,7 +5,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import api, { SOCKET_URL } from '../services/api';
 
-export default function TaskManagementPage() {
+export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
   const { user } = useAuth();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
@@ -228,7 +228,7 @@ export default function TaskManagementPage() {
   };
 
   return (
-    <AdminLayout title="Task Assignment & Delegation Console">
+    <LayoutComponent title="Task Assignment & Delegation Console">
       {/* ── Header & Action Banner ──────────────────────────────── */}
       <div style={styles.banner}>
         <div>
@@ -771,7 +771,7 @@ export default function TaskManagementPage() {
           </div>
         </div>
       )}
-    </AdminLayout>
+    </LayoutComponent>
   );
 }
 

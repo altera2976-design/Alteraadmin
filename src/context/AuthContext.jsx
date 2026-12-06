@@ -1,61 +1,68 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { io } from 'socket.io-client';
-import api, { SOCKET_URL } from '../services/api';
+import api, { SOCKET_URL, getPortalScopeFromPath, getPortalKeys } from '../services/api';
 
 const AuthContext = createContext(null);
 
+const SUPER_EMAIL = 'alterakitcheninteriorr@gmail.com';
+
+const isSuperUserObj = (u) =>
+  u?.role === 'SUPER_ADMIN' ||
+  u?.email?.toLowerCase() === SUPER_EMAIL ||
+  u?.employeeId === 'EMP001';
+
+export const getPortalScopeForRole = (role = '') => {
+  const r = String(role || '').toUpperCase();
+  if (r === 'SUPER_ADMIN') return 'super';
+  if (r === 'ADMIN' || (r.includes('ADMIN') && r !== 'EMPLOYEE')) return 'admin';
+  return 'staff';
+};
+
 export const getActivePortalKeys = (pathname = typeof window !== 'undefined' ? window.location.pathname : '') => {
-  const isAdmin = (pathname || '').startsWith('/admin');
-  return {
-    isAdmin,
-    tokenKey: isAdmin ? 'ems_admin_token' : 'ems_super_token',
-    userKey: isAdmin ? 'ems_admin_user' : 'ems_super_user',
-  };
+  const scope = getPortalScopeFromPath(pathname);
+  return getPortalKeys(scope);
+};
+
+const isUserAllowedForScope = (u, scope) => {
+  if (!u || !u._id) return false;
+  const isSuper = isSuperUserObj(u);
+  const r = String(u.role || 'EMPLOYEE').toUpperCase();
+  if (scope === 'super') return isSuper;
+  if (scope === 'admin') {
+    return isSuper || ((r === 'ADMIN' || r.includes('ADMIN')) && u.isAdminPanelEnabled === true);
+  }
+  if (scope === 'staff') {
+    return !isSuper;
+  }
+  return false;
 };
 
 const getStoredToken = (pathname) => {
-  const { isAdmin, tokenKey } = getActivePortalKeys(pathname);
+  const { scope, tokenKey, userKey } = getActivePortalKeys(pathname);
   const token = localStorage.getItem(tokenKey);
-  if (token) return token;
-
-  // Fallback to legacy ems_token if role aligns with portal
-  const legacyToken = localStorage.getItem('ems_token');
-  if (legacyToken) {
-    try {
-      const legacyUser = JSON.parse(localStorage.getItem('ems_user') || '{}');
-      const isSuper =
-        legacyUser.role === 'SUPER_ADMIN' ||
-        legacyUser.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com';
-      if (isAdmin && !isSuper) return legacyToken;
-      if (!isAdmin && isSuper) return legacyToken;
-    } catch {
-      // ignore
-    }
-  }
-  return null;
-};
-
-const getStoredUser = (pathname) => {
-  const { isAdmin, userKey } = getActivePortalKeys(pathname);
+  if (!token) return null;
   try {
-    const stored = localStorage.getItem(userKey);
-    if (stored) return JSON.parse(stored);
-
-    // Fallback to legacy ems_user if role aligns with portal
-    const legacyStr = localStorage.getItem('ems_user');
-    if (legacyStr) {
-      const legacyUser = JSON.parse(legacyStr);
-      const isSuper =
-        legacyUser.role === 'SUPER_ADMIN' ||
-        legacyUser.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com';
-      if (isAdmin && !isSuper) return legacyUser;
-      if (!isAdmin && isSuper) return legacyUser;
+    const storedUser = JSON.parse(localStorage.getItem(userKey) || 'null');
+    if (storedUser && !isUserAllowedForScope(storedUser, scope)) {
+      return null;
     }
   } catch {
     return null;
   }
-  return null;
+  return token;
+};
+
+const getStoredUser = (pathname) => {
+  const { scope, userKey } = getActivePortalKeys(pathname);
+  try {
+    const stored = localStorage.getItem(userKey);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored);
+    return isUserAllowedForScope(parsed, scope) ? parsed : null;
+  } catch {
+    return null;
+  }
 };
 
 export function AuthProvider({ children }) {
@@ -94,18 +101,30 @@ export function AuthProvider({ children }) {
         const meRes = await api.get('/auth/me');
         const freshUser = meRes.data?.user || meRes.data;
         if (freshUser) {
-          const isSuperEmail =
-            freshUser.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com';
-          const effectiveRole = isSuperEmail ? 'SUPER_ADMIN' : (freshUser.role || 'EMPLOYEE');
-          const normalized = { ...freshUser, role: effectiveRole };
-          const { userKey } = getActivePortalKeys(targetPath);
-          localStorage.setItem(userKey, JSON.stringify(normalized));
-          setUser(normalized);
+          const isSuper = isSuperUserObj(freshUser);
+          const effectiveRole = isSuper ? 'SUPER_ADMIN' : (freshUser.role || 'EMPLOYEE').toUpperCase();
+          const normalized = {
+            ...freshUser,
+            role: effectiveRole,
+            isAdminPanelEnabled: isSuper ? true : (effectiveRole === 'EMPLOYEE' ? false : freshUser.isAdminPanelEnabled === true),
+          };
+          const { scope, userKey, tokenKey } = getActivePortalKeys(targetPath);
+          if (isUserAllowedForScope(normalized, scope)) {
+            localStorage.setItem(userKey, JSON.stringify(normalized));
+            const latestToken = localStorage.getItem(tokenKey);
+            if (latestToken) setToken(latestToken);
+            setUser(normalized);
+          } else {
+            setToken(null);
+            setUser(null);
+          }
         }
       } catch (err) {
-        if (err.response?.status === 401 || err.response?.status === 403) {
-          const { tokenKey, userKey } = getActivePortalKeys(targetPath);
+        // Clear session ONLY on 401 after refresh fails (never wipe session on 403 or network error)
+        if (err.response?.status === 401) {
+          const { tokenKey, refreshKey, userKey } = getActivePortalKeys(targetPath);
           localStorage.removeItem(tokenKey);
+          localStorage.removeItem(refreshKey);
           localStorage.removeItem(userKey);
           setToken(null);
           setUser(null);
@@ -120,33 +139,51 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password, portalScope = null) => {
     const targetPath = portalScope || (typeof window !== 'undefined' ? window.location.pathname : '');
-    const { isAdmin, tokenKey, userKey } = getActivePortalKeys(targetPath);
+    const isAdminLoginScreen = targetPath === '/admin/login' || targetPath.startsWith('/admin/');
 
     const res = await api.post('/auth/login', { email, password });
-    const { token: newToken, user: newUser } = res.data;
-    const isSuperAdminEmail =
-      newUser?.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com';
-    const effectiveRole = isSuperAdminEmail ? 'SUPER_ADMIN' : (newUser?.role || 'EMPLOYEE');
-    const normalizedUser = { ...newUser, role: effectiveRole };
+    const { token: newToken, refreshToken: newRefreshToken, user: newUser } = res.data;
+    const isSuper = isSuperUserObj(newUser);
+    const effectiveRole = isSuper ? 'SUPER_ADMIN' : (newUser?.role || 'EMPLOYEE').toUpperCase();
+    const normalizedUser = {
+      ...newUser,
+      role: effectiveRole,
+      isAdminPanelEnabled: isSuper
+        ? true
+        : effectiveRole === 'EMPLOYEE'
+        ? false
+        : newUser?.isAdminPanelEnabled === true,
+    };
 
-    if (effectiveRole === 'EMPLOYEE') {
-      throw new Error('Employee accounts are not permitted to access the Admin Panel.');
+    if (normalizedUser.status !== 'ACTIVE') {
+      throw new Error('Your account has not been authorized by Super Admin. Please contact Super Admin.');
     }
-    if (effectiveRole !== 'SUPER_ADMIN') {
-      if (newUser?.isAdminPanelEnabled !== true || newUser?.status !== 'ACTIVE') {
-        throw new Error('Your account has not been authorized by Super Admin. Please contact Super Admin.');
+
+    // Admin Login screen strictly admits authorized ADMIN or SUPER_ADMIN accounts
+    if (isAdminLoginScreen && effectiveRole === 'EMPLOYEE') {
+      throw new Error('Employee accounts cannot log in to Admin Portal. Please use /login for your Employee Workspace.');
+    }
+
+    if ((effectiveRole === 'ADMIN' || effectiveRole.includes('ADMIN')) && effectiveRole !== 'SUPER_ADMIN') {
+      if (normalizedUser.isAdminPanelEnabled !== true) {
+        throw new Error('Your Admin Panel access has not been enabled by Super Admin.');
       }
     }
 
-    // Save strictly to the designated portal storage
+    // Store credentials strictly inside the scope that matches the user's actual role
+    // so an employee/admin can NEVER be written into ems_super_token.
+    const roleScope = getPortalScopeForRole(effectiveRole, normalizedUser.isAdminPanelEnabled);
+    const { tokenKey, refreshKey, userKey } = getPortalKeys(roleScope);
+
     localStorage.setItem(tokenKey, newToken);
+    if (newRefreshToken) {
+      localStorage.setItem(refreshKey, newRefreshToken);
+    }
     localStorage.setItem(userKey, JSON.stringify(normalizedUser));
 
-    // Only mirror to legacy keys if Super Admin is logging in on Super Admin portal
-    if (!isAdmin && effectiveRole === 'SUPER_ADMIN') {
-      localStorage.setItem('ems_token', newToken);
-      localStorage.setItem('ems_user', JSON.stringify(normalizedUser));
-    }
+    // Clear stale cross-portal legacy keys so old Super Admin ems_token never leaks
+    localStorage.removeItem('ems_token');
+    localStorage.removeItem('ems_user');
 
     setToken(newToken);
     setUser(normalizedUser);
@@ -155,19 +192,25 @@ export function AuthProvider({ children }) {
 
   const logout = (redirectPath) => {
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
-    const { isAdmin, tokenKey, userKey } = getActivePortalKeys(currentPath);
+    const { scope, tokenKey, refreshKey, userKey, loginPath } = getActivePortalKeys(currentPath);
+
+    const rt = localStorage.getItem(refreshKey);
+    if (rt) {
+      api.post('/auth/logout', { refreshToken: rt }).catch(() => {});
+    }
 
     localStorage.removeItem(tokenKey);
+    localStorage.removeItem(refreshKey);
     localStorage.removeItem(userKey);
 
-    if (!isAdmin) {
+    if (scope === 'super') {
       localStorage.removeItem('ems_token');
       localStorage.removeItem('ems_user');
     }
 
     setToken(null);
     setUser(null);
-    window.location.href = redirectPath || (isAdmin ? '/admin/login' : '/super-admin/login');
+    window.location.href = redirectPath || loginPath;
   };
 
   const resendVerification = async () => {
@@ -198,6 +241,22 @@ export function AuthProvider({ children }) {
     return null;
   }, []);
 
+  const lastFocusSyncRef = useRef(0);
+
+  // Sync React state if api interceptor expires the session after refresh failure
+  useEffect(() => {
+    const handleSessionExpired = (e) => {
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+      const { scope } = getActivePortalKeys(currentPath);
+      if (e?.detail?.scope === scope || (e?.detail?.isAdmin && scope === 'admin')) {
+        setToken(null);
+        setUser(null);
+      }
+    };
+    window.addEventListener('ems_session_expired', handleSessionExpired);
+    return () => window.removeEventListener('ems_session_expired', handleSessionExpired);
+  }, []);
+
   // Real-time synchronization of permissions from Super Admin
   useEffect(() => {
     if (!user?._id) return;
@@ -219,9 +278,13 @@ export function AuthProvider({ children }) {
       console.warn('AuthContext socket sync warning:', err);
     }
 
-    // Tab focus check: re-sync permissions only for current tab's active portal
+    // Tab focus check: throttled (min 30s interval) to avoid burst /auth/me polling
     const handleFocus = () => {
-      refreshUser();
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current > 30000) {
+        lastFocusSyncRef.current = now;
+        refreshUser();
+      }
     };
     window.addEventListener('focus', handleFocus);
 
@@ -233,7 +296,8 @@ export function AuthProvider({ children }) {
 
   const isSuperAdmin =
     user?.role === 'SUPER_ADMIN' ||
-    user?.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com';
+    user?.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com' ||
+    user?.employeeId === 'EMP001';
 
   return (
     <AuthContext.Provider
@@ -242,7 +306,7 @@ export function AuthProvider({ children }) {
         token,
         loading,
         isAuthenticated: !!user,
-        isAdmin: isSuperAdmin || user?.role === 'ADMIN' || user?.role === 'SALES' || user?.role === 'MANAGER',
+        isAdmin: isSuperAdmin || user?.role === 'ADMIN',
         isSuperAdmin,
         login,
         logout,

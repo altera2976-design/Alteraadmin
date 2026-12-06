@@ -15,7 +15,7 @@ const GRANULAR_MODULES = [
   {
     key: "attendance",
     label: "Attendance",
-    actions: ["view", "create", "edit", "export"],
+    actions: ["view", "create", "edit", "delete", "export"],
   },
   { key: "tracking", label: "Bike Tracking", actions: ["view", "export"] },
   {

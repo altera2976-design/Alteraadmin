@@ -1,11 +1,30 @@
 import { useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import AdminLayout from "../layouts/AdminLayout";
-import ConfirmModal from "../components/ConfirmModal";
+import AttendanceDeleteConfirmModal from "../components/AttendanceDeleteConfirmModal";
+import ManualAttendanceModal, { AttendanceSourceBadge } from "../components/ManualAttendanceModal";
+import { useAuth } from "../context/AuthContext";
 import api, { SOCKET_URL } from "../services/api";
 const API_BASE = SOCKET_URL;
 
 export default function AttendancePage() {
+  const { user, isSuperAdmin } = useAuth();
+  const attPerm = user?.permissions?.attendance;
+  const canDeleteAttendance =
+    isSuperAdmin ||
+    user?.role === "SUPER_ADMIN" ||
+    attPerm === true ||
+    attPerm?.delete === true;
+  const canCreateAttendance =
+    isSuperAdmin ||
+    user?.role === "SUPER_ADMIN" ||
+    attPerm === true ||
+    attPerm?.create === true;
+  const canEditAttendance =
+    isSuperAdmin ||
+    user?.role === "SUPER_ADMIN" ||
+    attPerm === true ||
+    attPerm?.edit === true;
   const [activeTab, setActiveTab] = useState("daily"); // 'daily' | 'monthly' | 'geofence'
   const [loading, setLoading] = useState(true);
 
@@ -21,6 +40,7 @@ export default function AttendancePage() {
   // Monthly State
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
   const [monthlyStats, setMonthlyStats] = useState(null);
+  const [monthlyRecords, setMonthlyRecords] = useState([]);
 
   // Geofence Config State
   const [geofenceConfig, setGeofenceConfig] = useState({
@@ -67,8 +87,13 @@ export default function AttendancePage() {
   const [deleteAttendanceModal, setDeleteAttendanceModal] = useState({
     isOpen: false,
     item: null,
+    reason: "",
     loading: false,
   });
+
+  // Manual Attendance Modal State
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualInitialEmp, setManualInitialEmp] = useState(null);
 
   // Toast Notification State
   const [toast, setToast] = useState({ message: "", type: "" });
@@ -122,7 +147,10 @@ export default function AttendancePage() {
     try {
       setLoading(true);
       const res = await api.get(`/attendance/monthly?month=${selectedMonth}`);
-      if (res.data.success) setMonthlyStats(res.data.stats);
+      if (res.data.success) {
+        setMonthlyStats(res.data.stats);
+        setMonthlyRecords(Array.isArray(res.data.records) ? res.data.records : []);
+      }
     } catch (err) {
       console.error("Failed to fetch monthly attendance data", err);
     } finally {
@@ -243,6 +271,11 @@ export default function AttendancePage() {
   };
 
   const handleOpenEditAttendance = (emp) => {
+    if (!emp?.attendanceId) {
+      setManualInitialEmp(emp);
+      setManualModalOpen(true);
+      return;
+    }
     setEditingAttendance(emp);
     const inTime = formatTimeInput(emp.checkInTime);
     const outTime = formatTimeInput(emp.checkOutTime);
@@ -300,16 +333,21 @@ export default function AttendancePage() {
   };
 
   const handleDeleteAttendance = async () => {
+    if (deleteAttendanceModal.loading) return;
     const targetId = deleteAttendanceModal.item?.attendanceId || deleteAttendanceModal.item?._id;
     if (!targetId) return;
     setDeleteAttendanceModal(prev => ({ ...prev, loading: true }));
     try {
-      const res = await api.delete(`/attendance/${targetId}`);
+      const res = await api.delete(`/attendance/${targetId}`, {
+        data: { reason: (deleteAttendanceModal.reason || "").trim() },
+      });
       if (res.data.success) {
         setToast({ message: `Attendance record deleted successfully!`, type: "success" });
-        setDeleteAttendanceModal({ isOpen: false, item: null, loading: false });
-        fetchDailyData(selectedDate);
-        if (month) fetchMonthlyData(month);
+        setDeleteAttendanceModal({ isOpen: false, item: null, reason: "", loading: false });
+        await fetchDailyData(selectedDate);
+        if (activeTab === "monthly" && month) {
+          await fetchMonthlyData(month);
+        }
       }
     } catch (err) {
       setToast({ message: err?.response?.data?.message || "Failed to delete attendance record.", type: "error" });
@@ -367,6 +405,18 @@ export default function AttendancePage() {
               flexWrap: "wrap",
             }}
           >
+            {canCreateAttendance && (
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setManualInitialEmp(null);
+                  setManualModalOpen(true);
+                }}
+              >
+                <span>➕</span>
+                <span>Manual Attendance</span>
+              </button>
+            )}
             <button
               className="btn btn-secondary"
               style={styles.heroRefreshBtn}
@@ -542,6 +592,7 @@ export default function AttendancePage() {
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
                   <option value="ABSENT">Absent</option>
+                  <option value="LEAVE">Leave (Paid / Unpaid)</option>
                   <option value="NOT MARKED">Not Marked</option>
                   <option value="NEEDS_REVIEW">⚠️ Needs Review</option>
                 </select>
@@ -593,6 +644,7 @@ export default function AttendancePage() {
                       <th>Hours</th>
                       <th>Bike Info</th>
                       <th>Attendance Status</th>
+                      <th>Source &amp; Marked By</th>
                       <th>GPS Geofence</th>
                       <th>Selfie Verification</th>
                       <th style={{ textAlign: "right" }}>Actions</th>
@@ -668,6 +720,19 @@ export default function AttendancePage() {
                                   </span>
                                 </div>
                               </div>
+                            ) : emp.checkInTime ? (
+                              <div>
+                                <div style={styles.timeTag}>
+                                  ⏰{" "}
+                                  {new Date(emp.checkInTime).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                                <span style={{ fontSize: 11, color: "#64748B" }}>
+                                  Manual Entry
+                                </span>
+                              </div>
                             ) : (
                               <div style={styles.noSelfiePlaceholder}>
                                 <span>—</span>
@@ -716,13 +781,26 @@ export default function AttendancePage() {
                                   </span>
                                 </div>
                               </div>
+                            ) : emp.checkOutTime ? (
+                              <div>
+                                <div style={styles.timeTag}>
+                                  ⏰{" "}
+                                  {new Date(emp.checkOutTime).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                                <span style={{ fontSize: 11, color: "#64748B" }}>
+                                  Manual Entry
+                                </span>
+                              </div>
                             ) : (
                               <div style={styles.noSelfiePlaceholder}>
                                 <span>—</span>
                                 <span
                                   style={{ fontSize: 11, color: "#9E978C" }}
                                 >
-                                  {hasCheckInSelfie
+                                  {hasCheckInSelfie || emp.checkInTime
                                     ? "On Duty"
                                     : "No Check-out"}
                                 </span>
@@ -764,7 +842,23 @@ export default function AttendancePage() {
                           <td>
                             <span style={getAttendanceStatusStyle(emp.status)}>
                               {emp.status}
+                              {emp.status === "LEAVE" && emp.leaveType ? ` (${emp.leaveType})` : ""}
                             </span>
+                            {emp.reviewNotes && (
+                              <div style={{ fontSize: 11, color: "#64748B", marginTop: 4, maxWidth: 160 }}>
+                                📝 {emp.reviewNotes}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Source & Admin Tracking */}
+                          <td>
+                            <AttendanceSourceBadge
+                              sourceLabel={emp.sourceLabel}
+                              markedByName={emp.markedByName}
+                              updatedByName={emp.updatedByName}
+                              updatedAt={emp.updatedAt}
+                            />
                           </td>
 
                           {/* Geofence / Location */}
@@ -836,11 +930,11 @@ export default function AttendancePage() {
                                 <span>✏️</span>
                                 <span>Edit</span>
                               </button>
-                              {emp.attendanceId && (
+                              {emp.attendanceId && canDeleteAttendance && (
                                 <button
                                   className="btn btn-secondary btn-sm"
                                   style={{ ...styles.inspectBtn, color: '#DC2626', fontWeight: 600 }}
-                                  onClick={() => setDeleteAttendanceModal({ isOpen: true, item: emp, loading: false })}
+                                  onClick={() => setDeleteAttendanceModal({ isOpen: true, item: emp, reason: "", loading: false })}
                                   title="Delete Attendance Record"
                                 >
                                   <span>🗑️</span>
@@ -921,6 +1015,7 @@ export default function AttendancePage() {
               />
             </div>
           ) : monthlyStats ? (
+            <>
             <div
               style={{
                 display: "grid",
@@ -986,6 +1081,60 @@ export default function AttendancePage() {
                 <div style={styles.monthlyKpiSub}>Unapproved absence marks</div>
               </div>
             </div>
+
+            {monthlyRecords.length > 0 && (
+              <div className="card" style={{ ...styles.tableCard, marginTop: 16 }}>
+                <div style={{ padding: "14px 18px", borderBottom: "1px solid #E2E8F0", fontWeight: 700, fontSize: 15, color: "#0F172A" }}>
+                  Monthly Attendance Report Logs ({month})
+                </div>
+                <div style={{ overflowX: "auto" }}>
+                  <table style={styles.table}>
+                    <thead>
+                      <tr style={styles.thRow}>
+                        <th>Date</th>
+                        <th>Employee</th>
+                        <th>Status</th>
+                        <th>Check In / Out</th>
+                        <th>Source &amp; Marked By</th>
+                        <th>Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlyRecords.map((rec) => (
+                        <tr key={rec._id} style={styles.trRow}>
+                          <td>{rec.date}</td>
+                          <td>
+                            <div style={styles.employeeName}>{rec.userId?.name || "Employee"}</div>
+                            <div style={styles.employeeIdBadge}>{rec.userId?.employeeId || "—"}</div>
+                          </td>
+                          <td>
+                            <span style={getAttendanceStatusStyle(rec.status)}>
+                              {rec.status}
+                              {rec.status === "LEAVE" && rec.leaveType ? ` (${rec.leaveType})` : ""}
+                            </span>
+                          </td>
+                          <td style={{ fontSize: 12 }}>
+                            {rec.checkInTime ? new Date(rec.checkInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
+                            {" / "}
+                            {rec.checkOutTime ? new Date(rec.checkOutTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
+                          </td>
+                          <td>
+                            <AttendanceSourceBadge
+                              sourceLabel={rec.sourceLabel || (rec.isManual ? "Marked by Admin" : "Self Attendance")}
+                              markedByName={rec.markedByName}
+                              updatedByName={rec.updatedByName}
+                              updatedAt={rec.updatedAt}
+                            />
+                          </td>
+                          <td style={{ fontSize: 12, color: "#475569" }}>{rec.reviewNotes || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            </>
           ) : null}
         </div>
       )}
@@ -1708,6 +1857,22 @@ export default function AttendancePage() {
                 />
               </div>
 
+              {editingAttendance?.editHistory?.length > 0 && (
+                <div style={{ marginTop: 8, background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: 12 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
+                    📜 Edit History ({editingAttendance.editHistory.length})
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 120, overflowY: "auto" }}>
+                    {editingAttendance.editHistory.slice().reverse().map((h, idx) => (
+                      <div key={idx} style={{ fontSize: 11.5, color: "#475569", borderBottom: "1px dashed #E2E8F0", paddingBottom: 4 }}>
+                        <strong>{h.previousStatus || "—"} → {h.newStatus}</strong> • By {h.changedByName || "Admin"} ({h.sourceChannel || "CRM"}) • {h.changedAt ? new Date(h.changedAt).toLocaleString("en-IN") : ""}
+                        {h.remarks ? ` — ${h.remarks}` : ""}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 12 }}>
                 <button
                   type="button"
@@ -1729,17 +1894,34 @@ export default function AttendancePage() {
         </div>
       )}
 
+      {/* ── MODAL: MANUAL ATTENDANCE ────────────────────────────── */}
+      <ManualAttendanceModal
+        isOpen={manualModalOpen}
+        onClose={() => {
+          setManualModalOpen(false);
+          setManualInitialEmp(null);
+        }}
+        employees={dailyList}
+        initialEmployee={manualInitialEmp}
+        initialDate={selectedDate}
+        canEditExisting={canEditAttendance}
+        onSaved={(res) => {
+          setToast({ message: res?.message || "Manual attendance saved successfully!", type: "success" });
+          fetchDailyData(selectedDate);
+          if (activeTab === "monthly" && month) fetchMonthlyData(month);
+        }}
+      />
+
       {/* ── MODAL: DELETE CONFIRMATION ──────────────────────────── */}
-      <ConfirmModal
+      <AttendanceDeleteConfirmModal
         isOpen={deleteAttendanceModal.isOpen}
-        title="Delete Attendance Record"
-        message={`Are you sure you want to delete the attendance record for "${deleteAttendanceModal.item?.name}" on "${deleteAttendanceModal.item?.date || selectedDate}"? This will clear check-in/out timestamps and recalculate monthly attendance totals.`}
-        confirmText="Yes, Delete Record"
-        cancelText="Cancel"
-        danger={true}
+        item={deleteAttendanceModal.item}
+        fallbackDate={selectedDate}
+        reason={deleteAttendanceModal.reason}
+        onReasonChange={(reason) => setDeleteAttendanceModal(prev => ({ ...prev, reason }))}
         loading={deleteAttendanceModal.loading}
         onConfirm={handleDeleteAttendance}
-        onCancel={() => setDeleteAttendanceModal({ isOpen: false, item: null, loading: false })}
+        onCancel={() => setDeleteAttendanceModal({ isOpen: false, item: null, reason: "", loading: false })}
       />
 
       {/* ── TOAST NOTIFICATION ──────────────────────────────────── */}
