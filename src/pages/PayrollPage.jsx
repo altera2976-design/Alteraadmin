@@ -66,11 +66,14 @@ export default function PayrollPage() {
   const [isSavingSalary, setIsSavingSalary] = useState(false);
   const [deleteSalaryModal, setDeleteSalaryModal] = useState({ isOpen: false, item: null, loading: false });
 
-  // Edit / Delete Payroll Record State
+  // Edit / Delete Payroll Record State & Advance Ledger
+  const [selectedItemAdvanceLedger, setSelectedItemAdvanceLedger] = useState(null);
   const [editingPayroll, setEditingPayroll] = useState(null);
   const [editingPayrollForm, setEditingPayrollForm] = useState({
     earnings: {},
     deductions: {},
+    advanceOverrideAmount: '',
+    authorizedAdjustment: false,
     status: 'CALCULATED',
     payment: {},
     notes: '',
@@ -179,6 +182,22 @@ export default function PayrollPage() {
     }
   };
 
+  const handleOpenBreakdown = async (item) => {
+    setSelectedItem(item);
+    setSelectedItemAdvanceLedger(null);
+    const empId = item.employee?._id || item.userId?._id || item.userId;
+    if (empId) {
+      try {
+        const res = await api.get(`/payroll/employee/${empId}`, { params: { month: item.month || month } });
+        if (res.data?.advanceLedger) {
+          setSelectedItemAdvanceLedger(res.data.advanceLedger);
+        }
+      } catch {
+        // Fallback to advanceSummary on item
+      }
+    }
+  };
+
   // Payroll Record Edit Handlers
   const handleOpenEditPayroll = (item) => {
     setEditingPayroll(item);
@@ -201,6 +220,11 @@ export default function PayrollPage() {
         advance: item.deductions?.advance || 0,
         otherDeductions: item.deductions?.otherDeductions || 0,
       },
+      advanceOverrideAmount:
+        item.advanceOverrideAmount !== null && item.advanceOverrideAmount !== undefined
+          ? String(item.advanceOverrideAmount)
+          : String(item.deductions?.advance ?? 0),
+      authorizedAdjustment: false,
       status: item.status || 'CALCULATED',
       payment: {
         paymentStatus: item.payment?.paymentStatus || 'PENDING',
@@ -218,7 +242,14 @@ export default function PayrollPage() {
     if (!editingPayroll?._id) return;
     setIsSavingPayroll(true);
     try {
-      await api.put(`/payroll/${editingPayroll._id}`, editingPayrollForm);
+      const payload = {
+        ...editingPayrollForm,
+        advanceOverrideAmount:
+          editingPayrollForm.advanceOverrideAmount === '' || editingPayrollForm.advanceOverrideAmount === null
+            ? undefined
+            : Number(editingPayrollForm.advanceOverrideAmount),
+      };
+      await api.put(`/payroll/${editingPayroll._id}`, payload);
       setActionSuccess(`Payroll record for ${editingPayroll.employee?.name || 'Employee'} updated successfully.`);
       setEditingPayroll(null);
       fetchPayroll(false);
@@ -516,7 +547,9 @@ export default function PayrollPage() {
                       <th style={{ padding: '12px 14px', textAlign: 'center' }}>Unpaid</th>
                       <th style={{ padding: '12px 14px', textAlign: 'center' }}>Overtime</th>
                       <th style={{ padding: '12px 14px' }}>Gross Salary</th>
-                      <th style={{ padding: '12px 14px' }}>Deductions</th>
+                      <th style={{ padding: '12px 14px' }}>Adv. Recovery</th>
+                      <th style={{ padding: '12px 14px' }}>Adv. Balance</th>
+                      <th style={{ padding: '12px 14px' }}>Total Ded.</th>
                       <th style={{ padding: '12px 14px', fontWeight: 'bold' }}>Net Salary</th>
                       <th style={{ padding: '12px 14px' }}>Status</th>
                       <th style={{ padding: '12px 14px', textAlign: 'right' }}>Actions</th>
@@ -526,7 +559,9 @@ export default function PayrollPage() {
                     {payroll.map((item) => {
                       const emp = item.employee || {};
                       const att = item.attendanceSummary || {};
+                      const advSum = item.advanceSummary || {};
                       const isPaid = item.status === 'PAID';
+                      const isLocked = isPaid || (item.status === 'APPROVED' && item.recoveryFinalized);
 
                       return (
                         <tr key={item._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -543,8 +578,19 @@ export default function PayrollPage() {
                           <td style={{ padding: '12px 14px', textAlign: 'center', color: '#0f172a', fontWeight: 'bold' }}>{att.presentDays ?? 0}</td>
                           <td style={{ padding: '12px 14px', textAlign: 'center', color: '#475569' }}>{att.halfDays ?? 0}</td>
                           <td style={{ padding: '12px 14px', textAlign: 'center', color: '#475569' }}>{att.unpaidLeave ?? 0}</td>
-                          <td style={{ padding: '12px 14px', textAlign: 'center', color: '#334155' }}>{att.overtimeHours ?? 0}h</td>
+                          <td style={{ padding: '12px 14px', textAlign: 'center', color: '#334155' }}>
+                            <div>{att.overtimeHours ?? 0}h</div>
+                            {(item.earnings?.overtimeAmount || 0) > 0 && (
+                              <div style={{ fontSize: 11, color: '#15803d', fontWeight: 600 }}>+{formatSalary(item.earnings?.overtimeAmount)}</div>
+                            )}
+                          </td>
                           <td style={{ padding: '12px 14px', color: '#334155' }}>{formatSalary(item.earnings?.grossSalary)}</td>
+                          <td style={{ padding: '12px 14px', color: (item.deductions?.advance || 0) > 0 ? '#0369a1' : '#64748b', fontWeight: (item.deductions?.advance || 0) > 0 ? 700 : 400 }}>
+                            {(item.deductions?.advance || 0) > 0 ? `-${formatSalary(item.deductions.advance)}` : '₹0'}
+                          </td>
+                          <td style={{ padding: '12px 14px', color: (advSum.outstandingAdvanceBalanceAfter || 0) > 0 ? '#b91c1c' : '#15803d', fontWeight: 600 }}>
+                            {formatSalary(advSum.outstandingAdvanceBalanceAfter || 0)}
+                          </td>
                           <td style={{ padding: '12px 14px', color: '#475569' }}>-{formatSalary(item.deductions?.totalDeductions)}</td>
                           <td style={{ padding: '12px 14px', fontWeight: '800', color: '#0f172a', fontSize: '15px' }}>
                             {formatSalary(item.netSalary)}
@@ -556,20 +602,20 @@ export default function PayrollPage() {
                                 borderRadius: '6px',
                                 fontSize: '11px',
                                 fontWeight: '700',
-                                backgroundColor: isPaid ? '#DCFCE7' : '#f1f5f9',
-                                color: isPaid ? '#15803D' : '#0f172a',
+                                backgroundColor: isPaid ? '#DCFCE7' : item.status === 'APPROVED' ? '#DBEAFE' : '#f1f5f9',
+                                color: isPaid ? '#15803D' : item.status === 'APPROVED' ? '#1D4ED8' : '#0f172a',
                                 border: '1px solid #cbd5e1',
                               }}
                             >
-                              {item.status}
+                              {item.status}{isLocked ? ' 🔒' : ''}
                             </span>
                           </td>
                           <td style={{ textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                               <button
                                 className="btn btn-sm btn-secondary"
-                                onClick={() => setSelectedItem(item)}
-                                title="View Breakdown"
+                                onClick={() => handleOpenBreakdown(item)}
+                                title="View Breakdown & Advance Ledger"
                               >
                                 🔍
                               </button>
@@ -806,9 +852,31 @@ export default function PayrollPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}><span>PF (12%):</span><span>-{formatSalary(selectedItem.deductions?.pf)}</span></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}><span>ESI:</span><span>-{formatSalary(selectedItem.deductions?.esi)}</span></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}><span>Prof Tax:</span><span>-{formatSalary(selectedItem.deductions?.profTax)}</span></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0', color: '#0369a1', fontWeight: 700 }}><span>Advance Recovery:</span><span>-{formatSalary(selectedItem.deductions?.advance)}</span></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 'bold', borderTop: '1px solid #ddd', marginTop: '6px', paddingTop: '6px' }}><span style={{ color: '#dc2626' }}>Total Deductions:</span><span style={{ color: '#dc2626' }}>-{formatSalary(selectedItem.deductions?.totalDeductions)}</span></div>
               </div>
             </div>
+
+            {(selectedItem.advanceSummary || selectedItemAdvanceLedger) && (
+              <div style={{ background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: '8px', padding: '12px', marginBottom: '16px', fontSize: '12px' }}>
+                <div style={{ fontWeight: 800, color: '#0f766e', marginBottom: 6 }}>Employee Advance &amp; Recovery Summary</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 8 }}>
+                  <div><span style={{ color: '#64748b' }}>Total Received:</span> <strong>{formatSalary(selectedItemAdvanceLedger?.totalAdvanceReceived ?? selectedItem.advanceSummary?.totalAdvanceReceived)}</strong></div>
+                  <div><span style={{ color: '#64748b' }}>Recovered This Month:</span> <strong style={{ color: '#0369a1' }}>{formatSalary(selectedItem.deductions?.advance || 0)}</strong></div>
+                  <div><span style={{ color: '#64748b' }}>Outstanding Balance:</span> <strong style={{ color: '#b91c1c' }}>{formatSalary(selectedItemAdvanceLedger?.outstandingBalance ?? selectedItem.advanceSummary?.outstandingAdvanceBalanceAfter)}</strong></div>
+                </div>
+                {Array.isArray(selectedItemAdvanceLedger?.transactions) && selectedItemAdvanceLedger.transactions.length > 0 && (
+                  <div style={{ borderTop: '1px solid #ccfbf1', paddingTop: 6, maxHeight: 110, overflowY: 'auto' }}>
+                    {selectedItemAdvanceLedger.transactions.map((tx) => (
+                      <div key={tx._id} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                        <span>{tx.transactionId} ({tx.advanceRecoveryType === 'NON_RECOVERABLE' ? 'Non-Recoverable' : tx.recoveryMode})</span>
+                        <span>{formatSalary(tx.amount)} | Due: {formatSalary(tx.remainingBalance)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div style={{ background: '#0f172a', color: '#fff', padding: '14px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <span style={{ fontWeight: 600 }}>Net Take-Home Salary</span>
@@ -938,6 +1006,19 @@ export default function PayrollPage() {
             })()}
 
             <form onSubmit={handleSavePayroll} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {(editingPayroll.status === 'PAID' || (editingPayroll.status === 'APPROVED' && editingPayroll.recoveryFinalized)) && (
+                <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: 12, fontSize: 12, color: '#92400e' }}>
+                  <strong>🔒 Finalized Payroll Protection:</strong> This payroll ({editingPayroll.status}) has finalized advance ledger entries. Edits require Super Admin authorization.
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontWeight: 700, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={editingPayrollForm.authorizedAdjustment}
+                      onChange={(e) => setEditingPayrollForm({ ...editingPayrollForm, authorizedAdjustment: e.target.checked })}
+                    />
+                    Confirm Super Admin Authorized Adjustment
+                  </label>
+                </div>
+              )}
               {/* Earnings Inputs */}
               <div>
                 <h4 style={{ margin: '0 0 10px 0', color: '#0F172A', borderBottom: '1px solid #E2E8F0', paddingBottom: 6 }}>💰 Earnings & Allowances</h4>
@@ -1082,15 +1163,23 @@ export default function PayrollPage() {
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Salary Advance / Other (₹):</label>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                      Advance Recovery This Month (₹) — Bal: {formatSalary(editingPayroll.advanceSummary?.outstandingAdvanceBalanceBefore ?? editingPayroll.deductions?.advance ?? 0)}:
+                    </label>
                     <input
                       type="number"
+                      min="0"
+                      max={editingPayroll.advanceSummary?.outstandingAdvanceBalanceBefore ?? undefined}
                       className="form-input"
-                      value={editingPayrollForm.deductions.advance || 0}
-                      onChange={(e) => setEditingPayrollForm({
-                        ...editingPayrollForm,
-                        deductions: { ...editingPayrollForm.deductions, advance: Number(e.target.value) }
-                      })}
+                      value={editingPayrollForm.advanceOverrideAmount}
+                      onChange={(e) => {
+                        const val = Number(e.target.value || 0);
+                        setEditingPayrollForm({
+                          ...editingPayrollForm,
+                          advanceOverrideAmount: e.target.value,
+                          deductions: { ...editingPayrollForm.deductions, advance: val }
+                        });
+                      }}
                     />
                   </div>
                 </div>

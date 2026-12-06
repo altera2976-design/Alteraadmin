@@ -48,3 +48,23 @@ export const deleteTransaction = async (id) => {
   const response = await api.delete(`/transactions/${id}`);
   return response.data;
 };
+
+export const createEmployeeAdvance = async (data) => {
+  const response = await api.post('/transactions/employee-advance', data);
+  return response.data;
+};
+
+export const getEmployeeAdvanceSummary = async (employeeId) => {
+  const response = await api.get(`/transactions/employee-advance-summary/${employeeId}`);
+  return response.data;
+};
+
+export const updateAdvanceRecoverySettings = async (id, data) => {
+  const response = await api.patch(`/transactions/${id}/recovery-settings`, data);
+  return response.data;
+};
+
+export const getEmployeesForAdvance = async () => {
+  const response = await api.get('/employees');
+  return response.data;
+};
