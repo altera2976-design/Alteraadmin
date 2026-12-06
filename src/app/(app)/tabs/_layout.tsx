@@ -1,9 +1,9 @@
-import { Tabs, useNavigation } from 'expo-router';
-import { THEME } from '../../../constants/theme';
-import { Ionicons } from '@expo/vector-icons';
-import { Platform, TouchableOpacity, View, Image } from 'react-native';
+import { Ionicons } from "@expo/vector-icons";
+import { Tabs, useNavigation } from "expo-router";
+import { Image, Platform, TouchableOpacity, View } from "react-native";
+import { THEME } from "../../../constants/theme";
 
-import { useAuth } from '../../../context/AuthContext';
+import { useAuth } from "../../../context/AuthContext";
 
 function DrawerMenuButton() {
   const navigation = useNavigation<any>();
@@ -32,19 +32,18 @@ export default function TabsLayout() {
   const { user } = useAuth();
   const userRole = (user as any)?.role;
   const isAdmin =
-    userRole === 'ADMIN' ||
-    userRole === 'SUPER_ADMIN' ||
-    userRole?.toUpperCase() === 'ADMIN' ||
-    userRole?.toUpperCase() === 'SUPER_ADMIN' ||
-    user?.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com' ||
-    user?.email?.toLowerCase()?.includes('admin');
+    userRole === "ADMIN" ||
+    userRole === "SUPER_ADMIN" ||
+    userRole?.toUpperCase() === "ADMIN" ||
+    userRole?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.email?.toLowerCase() === "alterakitcheninteriorr@gmail.com";
 
   return (
     <Tabs
       screenOptions={{
         headerShown: true,
         headerStyle: {
-          backgroundColor: '#fff',
+          backgroundColor: "#fff",
           elevation: 0,
           shadowOpacity: 0,
           borderBottomWidth: 1,
@@ -52,29 +51,43 @@ export default function TabsLayout() {
         },
         headerTitleStyle: {
           fontSize: 16,
-          fontWeight: '700',
-          color: '#111',
+          fontWeight: "700",
+          color: "#111",
         },
         headerLeft: () => <DrawerMenuButton />,
         headerRight: () => (
           <TouchableOpacity style={{ marginRight: 16 }}>
-            <Ionicons name="notifications-outline" size={24} color={THEME.colors.primary} />
-            <View style={{ position: 'absolute', top: 0, right: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.colors.primary }} />
+            <Ionicons
+              name="notifications-outline"
+              size={24}
+              color={THEME.colors.primary}
+            />
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                right: 0,
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: THEME.colors.primary,
+              }}
+            />
           </TouchableOpacity>
         ),
         tabBarActiveTintColor: THEME.colors.primary,
         tabBarInactiveTintColor: THEME.colors.textSecondary,
         tabBarStyle: {
-          backgroundColor: '#fff',
+          backgroundColor: "#fff",
           borderTopWidth: 1,
           borderTopColor: THEME.colors.border,
-          height: Platform.OS === 'ios' ? 88 : 68,
-          paddingBottom: Platform.OS === 'ios' ? 28 : 12,
+          height: Platform.OS === "ios" ? 88 : 68,
+          paddingBottom: Platform.OS === "ios" ? 28 : 12,
           paddingTop: 12,
         },
         tabBarLabelStyle: {
           fontSize: 10,
-          fontWeight: '500',
+          fontWeight: "500",
           marginTop: 4,
         },
       }}
@@ -82,23 +95,32 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="dashboard"
         options={{
-          title: 'Dashboard',
-          headerTitleAlign: 'center',
+          title: "Dashboard",
+          headerTitleAlign: "center",
           headerTitle: () => (
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-              <Image 
-                source={require('../../../../assets/images/logo-transparent.png')} 
-                style={{ width: 140, height: 40 }} 
-                resizeMode="contain" 
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Image
+                source={require("../../../../assets/images/logo-transparent.png")}
+                style={{ width: 140, height: 40 }}
+                resizeMode="contain"
               />
             </View>
           ),
-          href: (isAdmin || (user?.employeeAppPermissions?.dashboard ?? true)) ? undefined : null,
+          href:
+            isAdmin || (user?.employeeAppPermissions?.dashboard ?? true)
+              ? undefined
+              : null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="home-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -106,14 +128,17 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="crm"
         options={{
-          title: 'CRM',
-          headerTitle: 'CRM',
-          href: (isAdmin || user?.employeeAppPermissions?.crm === true) ? undefined : null,
+          title: "CRM",
+          headerTitle: "CRM",
+          href:
+            isAdmin || user?.employeeAppPermissions?.crm === true
+              ? undefined
+              : null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="people-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -121,14 +146,17 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="projects"
         options={{
-          title: 'Projects',
-          headerTitle: 'Projects',
-          href: (isAdmin || (user?.employeeAppPermissions?.projects ?? true)) ? undefined : null,
+          title: "Projects",
+          headerTitle: "Projects",
+          href:
+            isAdmin || (user?.employeeAppPermissions?.projects ?? true)
+              ? undefined
+              : null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="briefcase-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -136,14 +164,17 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="bike"
         options={{
-          title: 'Bike',
-          headerTitle: 'Bike Tracking',
-          href: (isAdmin || user?.employeeAppPermissions?.bikeTracking === true) ? undefined : null,
+          title: "Bike",
+          headerTitle: "Bike Tracking",
+          href:
+            isAdmin || user?.employeeAppPermissions?.bikeTracking === true
+              ? undefined
+              : null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="bicycle-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -151,14 +182,17 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="reports"
         options={{
-          title: 'Reports',
-          headerTitle: 'Reports',
-          href: (isAdmin || user?.employeeAppPermissions?.reports === true) ? undefined : null,
+          title: "Reports",
+          headerTitle: "Reports",
+          href:
+            isAdmin || user?.employeeAppPermissions?.reports === true
+              ? undefined
+              : null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="pie-chart-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -169,19 +203,20 @@ export default function TabsLayout() {
           tabPress: (e) => {
             e.preventDefault();
             try {
-              (navigation as any)?.getParent?.()?.openDrawer?.() ?? (navigation as any)?.openDrawer?.();
+              (navigation as any)?.getParent?.()?.openDrawer?.() ??
+                (navigation as any)?.openDrawer?.();
             } catch {
               // safe fallback
             }
           },
         })}
         options={{
-          title: 'More',
+          title: "More",
           tabBarIcon: ({ color, size }) => (
             <Ionicons
               name="ellipsis-horizontal-outline"
               size={size || 24}
-              color={typeof color === 'string' ? color : THEME.colors.primary}
+              color={typeof color === "string" ? color : THEME.colors.primary}
             />
           ),
         }}
@@ -191,14 +226,14 @@ export default function TabsLayout() {
         name="profile"
         options={{
           href: null,
-          title: 'Profile',
+          title: "Profile",
         }}
       />
       <Tabs.Screen
         name="modules"
         options={{
           href: null,
-          title: 'Modules',
+          title: "Modules",
         }}
       />
     </Tabs>

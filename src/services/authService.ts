@@ -20,6 +20,8 @@ export interface User {
   email: string;
   phone: string;
   role: 'ADMIN' | 'EMPLOYEE' | 'SUPER_ADMIN' | string;
+  originalRole?: string;
+  isSuperAdmin?: boolean;
   employeeId: string;
   department: string;
   designation: string;
@@ -28,6 +30,7 @@ export interface User {
   workingHours: number;
   status: 'ACTIVE' | 'INACTIVE';
   isAdminPanelEnabled?: boolean;
+  permissions?: Record<string, any>;
   accessStatus?: 'PENDING' | 'APPROVED' | 'ACTIVE' | 'SUSPENDED' | 'REJECTED';
   salaryStatus?: 'NOT_SET' | 'ACTIVE' | 'UPDATED' | 'INACTIVE';
   employeeAppPermissions?: EmployeeAppPermissions;

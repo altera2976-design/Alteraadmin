@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Location from "expo-location";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -21,6 +21,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { THEME } from "../../constants/theme";
 import { useAuth } from "../../context/AuthContext";
+import { getSocket } from "../../services/socket";
 import {
   attendanceApi,
   AttendanceRecord,
@@ -31,13 +32,45 @@ import { Project, projectApi } from "../../services/projectApi";
 
 const { width, height } = Dimensions.get("window");
 
+const MANUAL_STATUS_OPTIONS = [
+  { value: "PRESENT", label: "Present" },
+  { value: "ABSENT", label: "Absent" },
+  { value: "HALF_DAY", label: "Half-Day" },
+  { value: "PAID_LEAVE", label: "Paid Leave" },
+  { value: "UNPAID_LEAVE", label: "Unpaid Leave" },
+];
+
 export default function AttendanceScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string; openManual?: string }>();
   const { user } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
+  const roleUpper = ((user as any)?.role || "").toUpperCase();
+  const isSuperUser =
+    user?.isSuperAdmin === true ||
+    user?.originalRole === "SUPER_ADMIN" ||
+    roleUpper === "SUPER_ADMIN" ||
+    user?.email?.toLowerCase() === "alterakitcheninteriorr@gmail.com" ||
+    user?.employeeId === "EMP001";
+  const isAdmin =
+    isSuperUser ||
+    roleUpper === "ADMIN" ||
+    roleUpper === "SUPER_ADMIN";
+  const hasAdminPanel = isSuperUser || user?.isAdminPanelEnabled === true;
+  const attPerm = (user as any)?.permissions?.attendance;
+  const canCreateManual =
+    isSuperUser ||
+    (hasAdminPanel && (attPerm === true || attPerm?.create === true));
+  const canEditExisting =
+    isSuperUser ||
+    (hasAdminPanel && (attPerm === true || attPerm?.edit === true));
+  const canDeleteAttendance =
+    isSuperUser ||
+    (hasAdminPanel && (attPerm === true || attPerm?.delete === true));
 
-  // ── Mode Switch for Admin: 'my' | 'admin' ──────────────────────────────────
-  const [activeTab, setActiveTab] = useState<"my" | "admin">("my");
+  // ── Mode Switch for Admin: 'my' | 'admin' (default to 'admin' for Super Admin & authorized Admins) ─
+  const [activeTab, setActiveTab] = useState<"my" | "admin">(
+    params?.tab === "my" ? "my" : isAdmin ? "admin" : "my",
+  );
 
   // ── Project Site Selection for Site Attendance ───────────────────────────
   const [activeProjects, setActiveProjects] = useState<Project[]>([]);
@@ -99,6 +132,21 @@ export default function AttendanceScreen() {
   const [authHeaders, setAuthHeaders] = useState<{ Authorization?: string }>(
     {},
   );
+
+  // ── Manual Attendance Modal State (Admin / Super Admin) ────────────────────
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [manualEmpSearch, setManualEmpSearch] = useState("");
+  const [manualUserId, setManualUserId] = useState("");
+  const [manualDate, setManualDate] = useState(
+    new Date().toISOString().split("T")[0],
+  );
+  const [manualStatus, setManualStatus] = useState("PRESENT");
+  const [manualCheckIn, setManualCheckIn] = useState("09:30");
+  const [manualCheckOut, setManualCheckOut] = useState("18:30");
+  const [manualRemarks, setManualRemarks] = useState("");
+  const [manualExisting, setManualExisting] = useState<any | null>(null);
+  const [isCheckingDup, setIsCheckingDup] = useState(false);
+  const [isSavingManual, setIsSavingManual] = useState(false);
 
   // ── Load Auth Headers for Images ───────────────────────────────────────────
   useEffect(() => {
@@ -178,6 +226,75 @@ export default function AttendanceScreen() {
 
     return () => cancelAnimationFrame(frameId);
   }, [activeTab, isAdmin, selectedAdminDate, loadAdminData, loadEmployeeData]);
+
+  // ── Handle deep link from Dashboard (?tab=admin&openManual=1) ───────────────
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (params?.tab === "admin") {
+      setActiveTab("admin");
+    } else if (params?.tab === "my") {
+      setActiveTab("my");
+    }
+    if (params?.openManual === "1" && canCreateManual) {
+      setActiveTab("admin");
+      setManualDate(selectedAdminDate);
+      setIsManualModalOpen(true);
+    }
+  }, [isAdmin, params?.tab, params?.openManual, canCreateManual]);
+
+  // ── Real-time Socket Sync for Manual & Self Attendance Updates ─────────────
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    const handleSocketAttendance = (data: any) => {
+      if (isAdmin && activeTab === "admin") {
+        loadAdminData(selectedAdminDate);
+      }
+      if (!data?.userId || String(data.userId) === String(user?._id)) {
+        loadEmployeeData();
+      }
+    };
+    socket.on("attendance_updated", handleSocketAttendance);
+    return () => {
+      socket.off("attendance_updated", handleSocketAttendance);
+    };
+  }, [isAdmin, activeTab, selectedAdminDate, user?._id, loadAdminData, loadEmployeeData]);
+
+  // ── Duplicate Check when opening/changing Manual Attendance Employee & Date ─
+  useEffect(() => {
+    if (!isManualModalOpen || !manualUserId || !manualDate) {
+      setManualExisting(null);
+      return;
+    }
+    let active = true;
+    setIsCheckingDup(true);
+    attendanceApi
+      .checkExistingAttendance(manualUserId, manualDate)
+      .then((res) => {
+        if (!active) return;
+        if (res?.exists && res?.attendance) {
+          setManualExisting(res.attendance);
+          const att = res.attendance;
+          if (att.status === "LEAVE") {
+            setManualStatus(String(att.leaveType || "").toUpperCase() === "UNPAID" ? "UNPAID_LEAVE" : "PAID_LEAVE");
+          } else if (["PRESENT", "ABSENT", "HALF_DAY"].includes(att.status)) {
+            setManualStatus(att.status);
+          }
+          if (att.reviewNotes) setManualRemarks(att.reviewNotes);
+        } else {
+          setManualExisting(null);
+        }
+      })
+      .catch(() => {
+        if (active) setManualExisting(null);
+      })
+      .finally(() => {
+        if (active) setIsCheckingDup(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isManualModalOpen, manualUserId, manualDate]);
 
   // ── Haversine Distance Helper ──────────────────────────────────────────────
   const computeDistance = (
@@ -390,6 +507,131 @@ export default function AttendanceScreen() {
     }
   };
 
+  // ── Open & Save Manual Attendance ──────────────────────────────────────────
+  const openManualModal = (prefillEmp?: DailyEmployeeAttendance | null) => {
+    setManualEmpSearch("");
+    setManualDate(selectedAdminDate);
+    setManualUserId(prefillEmp?._id || "");
+    setManualStatus(
+      prefillEmp?.status === "LEAVE"
+        ? String(prefillEmp?.leaveType || "").toUpperCase() === "UNPAID"
+          ? "UNPAID_LEAVE"
+          : "PAID_LEAVE"
+        : prefillEmp?.status && ["PRESENT", "ABSENT", "HALF_DAY"].includes(prefillEmp.status)
+        ? prefillEmp.status
+        : "PRESENT",
+    );
+    setManualCheckIn("09:30");
+    setManualCheckOut("18:30");
+    setManualRemarks(prefillEmp?.reviewNotes || "");
+    setManualExisting(null);
+    setIsManualModalOpen(true);
+  };
+
+  const shiftAdminDate = (daysDelta: number) => {
+    const base = new Date(`${selectedAdminDate}T00:00:00`);
+    if (isNaN(base.getTime())) return;
+    base.setDate(base.getDate() + daysDelta);
+    setSelectedAdminDate(base.toISOString().split("T")[0]);
+  };
+
+  const shiftManualDate = (daysDelta: number) => {
+    const base = new Date(`${manualDate}T00:00:00`);
+    if (isNaN(base.getTime())) return;
+    base.setDate(base.getDate() + daysDelta);
+    setManualDate(base.toISOString().split("T")[0]);
+  };
+
+  const handleSaveManualAttendance = async () => {
+    if (isSavingManual) return;
+    if (!manualUserId) {
+      Alert.alert("Select Employee", "Please select an employee first.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(manualDate.trim())) {
+      Alert.alert("Invalid Date", "Please enter date in YYYY-MM-DD format.");
+      return;
+    }
+    if (manualExisting && !canEditExisting) {
+      Alert.alert(
+        "Permission Denied",
+        "Attendance already exists and you do not have Edit permission.",
+      );
+      return;
+    }
+
+    setIsSavingManual(true);
+    try {
+      const needsTime = manualStatus === "PRESENT" || manualStatus === "HALF_DAY";
+      const res = await attendanceApi.markManualAttendance({
+        userId: manualUserId,
+        date: manualDate.trim(),
+        status: manualStatus,
+        checkInTime: needsTime ? manualCheckIn.trim() : null,
+        checkOutTime: needsTime ? manualCheckOut.trim() : null,
+        remarks: manualRemarks.trim(),
+        allowUpdate: Boolean(manualExisting),
+      });
+      if (res?.success) {
+        Alert.alert(
+          "Success",
+          res.message || "Manual attendance saved successfully.",
+        );
+        setIsManualModalOpen(false);
+        await Promise.all([
+          loadAdminData(selectedAdminDate),
+          loadEmployeeData(),
+        ]);
+      } else {
+        Alert.alert("Error", res?.message || "Failed to save attendance.");
+      }
+    } catch (err: any) {
+      Alert.alert(
+        "Attendance Error",
+        err?.response?.data?.message ||
+          err?.message ||
+          "Could not save manual attendance.",
+      );
+    } finally {
+      setIsSavingManual(false);
+    }
+  };
+
+  const handleDeleteAttendance = (emp: DailyEmployeeAttendance) => {
+    if (!emp?.attendanceId || !canDeleteAttendance) return;
+    Alert.alert(
+      "Delete Attendance Record",
+      `Are you sure you want to delete this attendance record?\n\nEmployee: ${emp.name} (${emp.employeeId || "N/A"})\nDate: ${selectedAdminDate}\nStatus: ${emp.status}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Confirm Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await attendanceApi.deleteAttendance(
+                emp.attendanceId!,
+                "Deleted from Mobile Admin Console",
+              );
+              if (res?.success) {
+                Alert.alert("Deleted", res.message || "Attendance record deleted.");
+                await Promise.all([
+                  loadAdminData(selectedAdminDate),
+                  loadEmployeeData(),
+                ]);
+              }
+            } catch (err: any) {
+              Alert.alert(
+                "Error",
+                err?.response?.data?.message || "Failed to delete attendance.",
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
   // ── Save Admin Review ──────────────────────────────────────────────────────
   const handleSaveReview = async () => {
     if (!selectedReviewItem?.attendanceId) return;
@@ -520,8 +762,20 @@ export default function AttendanceScreen() {
     }
   };
 
+  const hasTodayRecord = Boolean(todayRecord);
   const isCheckedIn = !!todayRecord?.checkInTime;
   const isCheckedOut = !!todayRecord?.checkOutTime;
+  const isTodayManualOrNonPunch = Boolean(
+    todayRecord &&
+      (todayRecord.isManual ||
+        todayRecord.status === "ABSENT" ||
+        todayRecord.status === "LEAVE"),
+  );
+  const todayDisplayStatus = todayRecord
+    ? todayRecord.status === "LEAVE" && todayRecord.leaveType
+      ? `${todayRecord.status} (${todayRecord.leaveType})`
+      : todayRecord.status || "PRESENT"
+    : "NOT MARKED";
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
@@ -641,11 +895,9 @@ export default function AttendanceScreen() {
                     styles.statusPill,
                     {
                       backgroundColor: getStatusBg(
-                        isCheckedOut
+                        hasTodayRecord
                           ? todayRecord?.status || "PRESENT"
-                          : isCheckedIn
-                            ? "PRESENT"
-                            : "NOT MARKED",
+                          : "NOT MARKED",
                       ),
                     },
                   ]}
@@ -655,19 +907,17 @@ export default function AttendanceScreen() {
                       styles.statusPillText,
                       {
                         color: getStatusColor(
-                          isCheckedOut
+                          hasTodayRecord
                             ? todayRecord?.status || "PRESENT"
-                            : isCheckedIn
-                              ? "PRESENT"
-                              : "NOT MARKED",
+                            : "NOT MARKED",
                         ),
                       },
                     ]}
                   >
                     {isCheckedOut
-                      ? "Completed"
-                      : isCheckedIn
-                        ? `Checked In (${todayRecord?.status})`
+                      ? `Completed (${todayDisplayStatus})`
+                      : hasTodayRecord
+                        ? todayDisplayStatus
                         : "Not Checked In"}
                   </Text>
                 </View>
@@ -708,17 +958,24 @@ export default function AttendanceScreen() {
                 </View>
               </View>
 
-              {/* Location & Verification Badges if checked in */}
-              {isCheckedIn && (
+              {/* Source & Admin Tracking Badges if attendance marked today */}
+              {hasTodayRecord && (
                 <View style={styles.infoRow}>
                   <View style={styles.infoBadge}>
                     <Ionicons
-                      name="location-outline"
+                      name={todayRecord?.isManual ? "person-circle-outline" : "camera-outline"}
                       size={14}
-                      color="#4B5563"
+                      color={todayRecord?.isManual ? "#9F0B22" : "#4B5563"}
                     />
-                    <Text style={styles.infoBadgeText} numberOfLines={1}>
-                      {todayRecord?.checkInLocation?.address || "Office Site"}
+                    <Text
+                      style={[
+                        styles.infoBadgeText,
+                        todayRecord?.isManual ? { color: "#9F0B22", fontWeight: "700" } : {},
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {todayRecord?.sourceLabel || (todayRecord?.isManual ? "Marked by Admin" : "Self Attendance")}
+                      {todayRecord?.isManual && todayRecord?.markedByName ? ` (${todayRecord.markedByName})` : ""}
                     </Text>
                   </View>
 
@@ -748,6 +1005,14 @@ export default function AttendanceScreen() {
                   </View>
                 </View>
               )}
+
+              {hasTodayRecord && todayRecord?.reviewNotes ? (
+                <View style={{ backgroundColor: "#F8FAFC", borderRadius: 8, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: "#E2E8F0" }}>
+                  <Text style={{ fontSize: 12, color: "#475569" }}>
+                    Admin Note: {todayRecord.reviewNotes}
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Project Site Badge if checked in */}
               {isCheckedIn && todayRecord?.projectName ? (
@@ -862,9 +1127,22 @@ export default function AttendanceScreen() {
                 </View>
               )}
 
-              {/* Action Buttons */}
+              {/* Action Buttons (prevent duplicate check-in when marked manually by Admin/Super Admin) */}
               <View style={styles.actionWrap}>
-                {!isCheckedIn ? (
+                {isTodayManualOrNonPunch ? (
+                  <View style={styles.allDoneBox}>
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={22}
+                      color="#7A131A"
+                    />
+                    <Text style={styles.allDoneText}>
+                      Today's attendance: {todayDisplayStatus} (
+                      {todayRecord?.sourceLabel || "Marked by Admin"}
+                      {todayRecord?.markedByName ? ` — ${todayRecord.markedByName}` : ""})
+                    </Text>
+                  </View>
+                ) : !isCheckedIn ? (
                   <TouchableOpacity
                     style={[
                       styles.primaryActionBtn,
@@ -985,12 +1263,19 @@ export default function AttendanceScreen() {
                   <View style={styles.historyBottom}>
                     <View style={styles.historyLoc}>
                       <Ionicons
-                        name="location-outline"
+                        name={item.isManual ? "person-circle-outline" : "location-outline"}
                         size={14}
-                        color="#6B7280"
+                        color={item.isManual ? "#9F0B22" : "#6B7280"}
                       />
-                      <Text style={styles.historyLocText} numberOfLines={1}>
-                        {item.checkInLocation?.address || "Office Location"}
+                      <Text
+                        style={[
+                          styles.historyLocText,
+                          item.isManual ? { color: "#9F0B22", fontWeight: "700" } : {},
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.sourceLabel || (item.isManual ? "Marked by Admin" : "Self Attendance")}
+                        {item.isManual && item.markedByName ? ` • ${item.markedByName}` : ""}
                       </Text>
                     </View>
                     <View
@@ -1019,6 +1304,11 @@ export default function AttendanceScreen() {
                       </Text>
                     </View>
                   </View>
+                  {item.reviewNotes ? (
+                    <Text style={{ fontSize: 11.5, color: "#64748B", marginTop: 6 }}>
+                      Note: {item.reviewNotes}
+                    </Text>
+                  ) : null}
                 </View>
               ))
             )}
@@ -1055,7 +1345,45 @@ export default function AttendanceScreen() {
               </View>
             </View>
 
-            {/* Date Picker Banner & Search */}
+            {/* Date Picker Banner & Manual Attendance CTA */}
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10, gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <TouchableOpacity onPress={() => shiftAdminDate(-1)} style={styles.filterChip}>
+                  <Ionicons name="chevron-back" size={16} color="#374151" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setSelectedAdminDate(new Date().toISOString().split("T")[0])}
+                  style={[styles.filterChip, { backgroundColor: "#FFFFFF" }]}
+                >
+                  <Text style={styles.filterChipText}>{selectedAdminDate}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => shiftAdminDate(1)} style={styles.filterChip}>
+                  <Ionicons name="chevron-forward" size={16} color="#374151" />
+                </TouchableOpacity>
+              </View>
+
+              {canCreateManual && (
+                <TouchableOpacity
+                  onPress={() => openManualModal(null)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    backgroundColor: THEME.colors.primary,
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                  }}
+                >
+                  <Ionicons name="add-circle-outline" size={17} color="#FFFFFF" />
+                  <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 12.5 }}>
+                    Manual Attendance
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Search & Status Filter Chips */}
             <View style={styles.adminControls}>
               <View style={styles.searchBar}>
                 <Ionicons name="search-outline" size={18} color="#9CA3AF" />
@@ -1080,7 +1408,7 @@ export default function AttendanceScreen() {
                 style={styles.filterScroll}
                 contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
               >
-                {["ALL", "PRESENT", "LATE", "HALF_DAY", "NOT MARKED"].map(
+                {["ALL", "PRESENT", "LATE", "HALF_DAY", "ABSENT", "LEAVE", "NOT MARKED"].map(
                   (st) => (
                     <TouchableOpacity
                       key={st}
@@ -1129,6 +1457,10 @@ export default function AttendanceScreen() {
                   style={styles.empCard}
                   activeOpacity={0.8}
                   onPress={() => {
+                    if (!emp.attendanceId) {
+                      openManualModal(emp);
+                      return;
+                    }
                     setSelectedReviewItem(emp);
                     setReviewStatus(
                       emp.status === "NOT MARKED" ? "PRESENT" : emp.status,
@@ -1203,6 +1535,30 @@ export default function AttendanceScreen() {
                       />
                     </View>
                   </View>
+                  {emp.attendanceId && (
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: "#F3F4F6" }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: "700", color: emp.isManual ? "#9F0B22" : "#475569" }}>
+                        {emp.sourceLabel || (emp.isManual ? "Marked by Admin" : "Self Attendance")}
+                        {emp.markedByName ? ` • ${emp.markedByName}` : ""}
+                      </Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+                        {canEditExisting && (
+                          <TouchableOpacity onPress={() => openManualModal(emp)}>
+                            <Text style={{ fontSize: 11.5, fontWeight: "700", color: THEME.colors.primary }}>
+                              Edit Manual
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        {canDeleteAttendance && (
+                          <TouchableOpacity onPress={() => handleDeleteAttendance(emp)}>
+                            <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#DC2626" }}>
+                              Delete
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  )}
                 </TouchableOpacity>
               ))
             )}
@@ -1483,6 +1839,13 @@ export default function AttendanceScreen() {
                 </Text>
               </View>
               <View style={styles.detailDataRow}>
+                <Text style={styles.detailDataLabel}>Source:</Text>
+                <Text style={styles.detailDataVal}>
+                  {selectedReviewItem?.sourceLabel || (selectedReviewItem?.isManual ? "Marked by Admin" : "Self Attendance")}
+                  {selectedReviewItem?.markedByName ? ` (${selectedReviewItem.markedByName})` : ""}
+                </Text>
+              </View>
+              <View style={styles.detailDataRow}>
                 <Text style={styles.detailDataLabel}>Location:</Text>
                 <Text style={styles.detailDataVal} numberOfLines={2}>
                   {selectedReviewItem?.checkInLocation?.address || "On-site"}
@@ -1569,6 +1932,191 @@ export default function AttendanceScreen() {
                 ) : (
                   <Text style={styles.saveReviewBtnText}>
                     Update Attendance Record
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ═════════════════════════════════════════════════════════════════════════
+          MANUAL ATTENDANCE MODAL (Admin / Super Admin)
+      ═════════════════════════════════════════════════════════════════════════ */}
+      <Modal visible={isManualModalOpen} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.reviewModalContainer}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalHeaderTitle}>
+                {manualExisting ? "Update Manual Attendance" : "Mark Manual Attendance"}
+              </Text>
+              <TouchableOpacity onPress={() => setIsManualModalOpen(false)} disabled={isSavingManual}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={{ padding: 20 }}>
+              <Text style={styles.fieldSectionTitle}>Search Employee</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Search by Name or Employee ID..."
+                value={manualEmpSearch}
+                onChangeText={setManualEmpSearch}
+                placeholderTextColor="#9CA3AF"
+              />
+
+              <Text style={styles.fieldSectionTitle}>Select Employee *</Text>
+              <ScrollView style={{ maxHeight: 150, marginBottom: 8 }} nestedScrollEnabled>
+                {dailyEmployees
+                  .filter(
+                    (e) =>
+                      !manualEmpSearch.trim() ||
+                      e.name.toLowerCase().includes(manualEmpSearch.trim().toLowerCase()) ||
+                      (e.employeeId || "").toLowerCase().includes(manualEmpSearch.trim().toLowerCase()),
+                  )
+                  .map((emp) => {
+                    const selected = manualUserId === emp._id;
+                    return (
+                      <TouchableOpacity
+                        key={emp._id}
+                        onPress={() => setManualUserId(emp._id)}
+                        style={{
+                          paddingVertical: 10,
+                          paddingHorizontal: 12,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: selected ? THEME.colors.primary : "#E5E7EB",
+                          backgroundColor: selected ? "rgba(122,19,26,0.08)" : "#FFFFFF",
+                          marginBottom: 6,
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text style={{ fontWeight: selected ? "700" : "500", color: "#111827", fontSize: 13 }}>
+                          {emp.name} ({emp.employeeId || "ID"})
+                        </Text>
+                        <Text style={{ fontSize: 11, color: "#6B7280" }}>{emp.status}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+              </ScrollView>
+
+              <Text style={styles.fieldSectionTitle}>Attendance Date (YYYY-MM-DD) *</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                <TouchableOpacity onPress={() => shiftManualDate(-1)} style={styles.choiceBtn}>
+                  <Text style={styles.choiceBtnText}>-1d</Text>
+                </TouchableOpacity>
+                <TextInput
+                  style={[styles.textInput, { flex: 1, marginBottom: 0 }]}
+                  value={manualDate}
+                  onChangeText={setManualDate}
+                  placeholder="YYYY-MM-DD"
+                />
+                <TouchableOpacity
+                  onPress={() => setManualDate(new Date().toISOString().split("T")[0])}
+                  style={styles.choiceBtn}
+                >
+                  <Text style={styles.choiceBtnText}>Today</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => shiftManualDate(1)} style={styles.choiceBtn}>
+                  <Text style={styles.choiceBtnText}>+1d</Text>
+                </TouchableOpacity>
+              </View>
+
+              {isCheckingDup && (
+                <Text style={{ fontSize: 12, color: "#6B7280", marginBottom: 8 }}>
+                  Checking for existing record...
+                </Text>
+              )}
+
+              {manualExisting && !isCheckingDup && (
+                <View
+                  style={{
+                    backgroundColor: "#FFFBEB",
+                    borderColor: "#FDE68A",
+                    borderWidth: 1,
+                    borderRadius: 8,
+                    padding: 10,
+                    marginBottom: 10,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#92400E" }}>
+                    Existing Record Found: {manualExisting.status} ({manualExisting.sourceLabel || "Marked by Admin"})
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: "#92400E", marginTop: 2 }}>
+                    Submitting will safely update the existing record without creating a duplicate.
+                  </Text>
+                </View>
+              )}
+
+              <Text style={styles.fieldSectionTitle}>Attendance Status *</Text>
+              <View style={styles.statusOptionsRow}>
+                {MANUAL_STATUS_OPTIONS.map((opt) => (
+                  <TouchableOpacity
+                    key={opt.value}
+                    style={[
+                      styles.choiceBtn,
+                      manualStatus === opt.value && styles.choiceBtnActive,
+                    ]}
+                    onPress={() => setManualStatus(opt.value)}
+                  >
+                    <Text
+                      style={[
+                        styles.choiceBtnText,
+                        manualStatus === opt.value && styles.choiceBtnTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {(manualStatus === "PRESENT" || manualStatus === "HALF_DAY") && (
+                <View style={{ flexDirection: "row", gap: 12, marginTop: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.fieldSectionTitle}>Check-in Time</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={manualCheckIn}
+                      onChangeText={setManualCheckIn}
+                      placeholder="09:30 or 09:30 AM"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.fieldSectionTitle}>Check-out Time</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={manualCheckOut}
+                      onChangeText={setManualCheckOut}
+                      placeholder="18:30 or 06:30 PM"
+                    />
+                  </View>
+                </View>
+              )}
+
+              <Text style={styles.fieldSectionTitle}>Remarks / Reason</Text>
+              <TextInput
+                style={styles.reviewNotesInput}
+                placeholder="e.g., Employee could not access the mobile app."
+                value={manualRemarks}
+                onChangeText={setManualRemarks}
+                multiline
+                numberOfLines={3}
+                placeholderTextColor="#9CA3AF"
+              />
+
+              <TouchableOpacity
+                style={styles.saveReviewBtn}
+                onPress={handleSaveManualAttendance}
+                disabled={isSavingManual}
+              >
+                {isSavingManual ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.saveReviewBtnText}>
+                    {manualExisting ? "Update Existing Record" : "Submit Manual Attendance"}
                   </Text>
                 )}
               </TouchableOpacity>

@@ -42,11 +42,18 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 function normalizeUser(u: User | null): User | null {
   if (!u) return null;
-  if (
+  const isSuper =
     u.email?.toLowerCase() === "alterakitcheninteriorr@gmail.com" ||
-    (u as any).role === "SUPER_ADMIN"
-  ) {
-    return { ...u, role: "ADMIN" };
+    (u as any).role === "SUPER_ADMIN" ||
+    u.employeeId === "EMP001" ||
+    (u as any).isSuperAdmin === true;
+  if (isSuper) {
+    return {
+      ...u,
+      originalRole: (u as any).originalRole || (u as any).role || "SUPER_ADMIN",
+      isSuperAdmin: true,
+      role: "ADMIN",
+    };
   }
   return u;
 }

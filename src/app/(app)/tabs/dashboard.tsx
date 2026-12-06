@@ -1,45 +1,53 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { Ionicons } from "@expo/vector-icons";
+import * as FileSystem from "expo-file-system/legacy";
+import * as ImagePicker from "expo-image-picker";
+import * as IntentLauncher from "expo-intent-launcher";
+import { useRouter } from "expo-router";
+import * as SecureStore from "expo-secure-store";
+import * as Sharing from "expo-sharing";
+import { StatusBar } from "expo-status-bar";
+import * as WebBrowser from "expo-web-browser";
+import { useCallback, useEffect, useState } from "react";
 import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-  RefreshControl,
-  ActivityIndicator,
-  Modal,
-  TextInput,
-  Alert,
-  Platform,
-  Image,
-} from 'react-native';
-import { useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
-import * as WebBrowser from 'expo-web-browser';
-import * as SecureStore from 'expo-secure-store';
-import * as IntentLauncher from 'expo-intent-launcher';
-import * as ImagePicker from 'expo-image-picker';
-import { useAuth } from '../../../context/AuthContext';
-import { THEME } from '../../../constants/theme';
-import { Ionicons } from '@expo/vector-icons';
-import { projectApi } from '../../../services/projectApi';
-import DevotionalBanner from '../../../components/DevotionalBanner';
-import { getSocket } from '../../../services/socket';
-import { API_URL, STORAGE_KEYS } from '../../../constants/config';
+    ActivityIndicator,
+    Alert,
+    Image,
+    Modal,
+    Platform,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
+} from "react-native";
+import DevotionalBanner from "../../../components/DevotionalBanner";
+import { API_URL, STORAGE_KEYS } from "../../../constants/config";
+import { THEME } from "../../../constants/theme";
+import { useAuth } from "../../../context/AuthContext";
+import { projectApi } from "../../../services/projectApi";
+import { getSocket } from "../../../services/socket";
 
 export default function DashboardScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const userRole = (user as any)?.role;
+  const isSuperUser =
+    user?.isSuperAdmin === true ||
+    user?.originalRole === "SUPER_ADMIN" ||
+    userRole?.toUpperCase() === "SUPER_ADMIN" ||
+    user?.email?.toLowerCase() === "alterakitcheninteriorr@gmail.com" ||
+    user?.employeeId === "EMP001";
   const isAdmin =
-    userRole === 'ADMIN' ||
-    userRole === 'SUPER_ADMIN' ||
-    userRole?.toUpperCase() === 'ADMIN' ||
-    userRole?.toUpperCase() === 'SUPER_ADMIN' ||
-    user?.email?.toLowerCase() === 'alterakitcheninteriorr@gmail.com' ||
-    user?.email?.toLowerCase()?.includes('admin');
+    isSuperUser ||
+    userRole === "ADMIN" ||
+    userRole?.toUpperCase() === "ADMIN";
+  const attPerm = user?.permissions?.attendance;
+  const canManualAttendance =
+    isSuperUser ||
+    (user?.isAdminPanelEnabled === true &&
+      (attPerm === true || attPerm?.create === true));
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -47,9 +55,9 @@ export default function DashboardScreen() {
 
   // Quick Task Update Modal for Employees
   const [selectedTask, setSelectedTask] = useState<any>(null);
-  const [taskProgressInput, setTaskProgressInput] = useState('50');
-  const [taskStatusInput, setTaskStatusInput] = useState('In Progress');
-  const [taskCommentInput, setTaskCommentInput] = useState('');
+  const [taskProgressInput, setTaskProgressInput] = useState("50");
+  const [taskStatusInput, setTaskStatusInput] = useState("In Progress");
+  const [taskCommentInput, setTaskCommentInput] = useState("");
   const [taskModalImages, setTaskModalImages] = useState<string[]>([]);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [updatingTask, setUpdatingTask] = useState(false);
@@ -61,7 +69,7 @@ export default function DashboardScreen() {
         setDashboardData(res.data);
       }
     } catch (err) {
-      console.error('Error loading dashboard stats:', err);
+      console.error("Error loading dashboard stats:", err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -71,7 +79,7 @@ export default function DashboardScreen() {
   useEffect(() => {
     let idleHandle: any = null;
 
-    if (Platform.OS !== 'web' && typeof requestIdleCallback === 'function') {
+    if (Platform.OS !== "web" && typeof requestIdleCallback === "function") {
       idleHandle = requestIdleCallback(() => fetchStats());
     } else {
       fetchStats();
@@ -79,31 +87,31 @@ export default function DashboardScreen() {
 
     // Connect to Socket.io for live updates
     const socket = getSocket();
-    
+
     const handleLiveUpdate = () => {
       fetchStats();
     };
 
     if (socket) {
-      socket.on('project:created', handleLiveUpdate);
-      socket.on('project:updated', handleLiveUpdate);
-      socket.on('project:deleted', handleLiveUpdate);
-      socket.on('task:created', handleLiveUpdate);
-      socket.on('task:updated', handleLiveUpdate);
-      socket.on('notification:new', handleLiveUpdate);
+      socket.on("project:created", handleLiveUpdate);
+      socket.on("project:updated", handleLiveUpdate);
+      socket.on("project:deleted", handleLiveUpdate);
+      socket.on("task:created", handleLiveUpdate);
+      socket.on("task:updated", handleLiveUpdate);
+      socket.on("notification:new", handleLiveUpdate);
     }
-    
+
     return () => {
-      if (idleHandle !== null && typeof cancelIdleCallback === 'function') {
+      if (idleHandle !== null && typeof cancelIdleCallback === "function") {
         cancelIdleCallback(idleHandle);
       }
       if (socket) {
-        socket.off('project:created', handleLiveUpdate);
-        socket.off('project:updated', handleLiveUpdate);
-        socket.off('project:deleted', handleLiveUpdate);
-        socket.off('task:created', handleLiveUpdate);
-        socket.off('task:updated', handleLiveUpdate);
-        socket.off('notification:new', handleLiveUpdate);
+        socket.off("project:created", handleLiveUpdate);
+        socket.off("project:updated", handleLiveUpdate);
+        socket.off("project:deleted", handleLiveUpdate);
+        socket.off("task:created", handleLiveUpdate);
+        socket.off("task:updated", handleLiveUpdate);
+        socket.off("notification:new", handleLiveUpdate);
       }
     };
   }, [fetchStats]);
@@ -118,8 +126,8 @@ export default function DashboardScreen() {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
-          'Permission Required',
-          'Camera permission is required to capture progress photos.',
+          "Permission Required",
+          "Camera permission is required to capture progress photos.",
         );
         return;
       }
@@ -131,22 +139,23 @@ export default function DashboardScreen() {
         setTaskModalImages((prev) => [...prev, result.assets[0].uri]);
       }
     } catch {
-      Alert.alert('Camera Error', 'Could not open camera.');
+      Alert.alert("Camera Error", "Could not open camera.");
     }
   };
 
   const handlePickGallery = async () => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
-          'Permission Required',
-          'Gallery permission is required to select progress photos.',
+          "Permission Required",
+          "Gallery permission is required to select progress photos.",
         );
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+        mediaTypes: ["images"],
         allowsMultipleSelection: true,
         quality: 0.7,
       });
@@ -155,12 +164,14 @@ export default function DashboardScreen() {
         setTaskModalImages((prev) => [...prev, ...uris]);
       }
     } catch {
-      Alert.alert('Gallery Error', 'Could not select images.');
+      Alert.alert("Gallery Error", "Could not select images.");
     }
   };
 
   const handleRemoveTaskImage = (indexToRemove: number) => {
-    setTaskModalImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setTaskModalImages((prev) =>
+      prev.filter((_, idx) => idx !== indexToRemove),
+    );
   };
 
   const handleUpdateTaskSubmit = async () => {
@@ -174,11 +185,14 @@ export default function DashboardScreen() {
       for (let i = 0; i < taskModalImages.length; i++) {
         const uri = taskModalImages[i];
         try {
-          const filename = uri.split('/').pop() || `proof_${Date.now()}_${i}.jpg`;
+          const filename =
+            uri.split("/").pop() || `proof_${Date.now()}_${i}.jpg`;
           const base64Data = await FileSystem.readAsStringAsync(uri, {
-            encoding: 'base64',
+            encoding: "base64",
           });
-          const mimeType = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+          const mimeType = filename.toLowerCase().endsWith(".png")
+            ? "image/png"
+            : "image/jpeg";
           preparedAttachments.push({
             fileName: filename,
             originalName: filename,
@@ -187,7 +201,7 @@ export default function DashboardScreen() {
             mimeType,
           });
         } catch (fileErr) {
-          console.warn('Failed reading image file as base64:', fileErr);
+          console.warn("Failed reading image file as base64:", fileErr);
         }
       }
 
@@ -195,16 +209,23 @@ export default function DashboardScreen() {
         progress: Number(taskProgressInput),
         status: taskStatusInput as any,
         comment: taskCommentInput.trim() || undefined,
-        attachments: preparedAttachments.length > 0 ? preparedAttachments : undefined,
+        attachments:
+          preparedAttachments.length > 0 ? preparedAttachments : undefined,
       });
 
       setSelectedTask(null);
-      setTaskCommentInput('');
+      setTaskCommentInput("");
       setTaskModalImages([]);
       fetchStats();
-      Alert.alert('Success', 'Task progress and proof images updated successfully!');
+      Alert.alert(
+        "Success",
+        "Task progress and proof images updated successfully!",
+      );
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to update task.');
+      Alert.alert(
+        "Error",
+        err.response?.data?.message || "Failed to update task.",
+      );
     } finally {
       setUpdatingTask(false);
     }
@@ -213,63 +234,92 @@ export default function DashboardScreen() {
   const [openingFileId, setOpeningFileId] = useState<string | null>(null);
 
   const getFullAttachmentUrl = (rawUrl?: string) => {
-    if (!rawUrl) return '';
-    if (rawUrl.startsWith('data:')) return rawUrl;
-    const baseHost = API_URL.replace(/\/api\/?$/, '');
-    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-      if (/http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?/i.test(rawUrl)) {
-        const pathPart = rawUrl.replace(/^http:\/\/[^\/]+/, '');
-        return `${baseHost}/${pathPart.replace(/^\/+/, '')}`;
+    if (!rawUrl) return "";
+    if (rawUrl.startsWith("data:")) return rawUrl;
+    const baseHost = API_URL.replace(/\/api\/?$/, "");
+    if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+      if (
+        /http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?/i.test(
+          rawUrl,
+        )
+      ) {
+        const pathPart = rawUrl.replace(/^http:\/\/[^\/]+/, "");
+        return `${baseHost}/${pathPart.replace(/^\/+/, "")}`;
       }
       return rawUrl;
     }
-    return `${baseHost}/${rawUrl.replace(/^\/+/, '')}`;
+    return `${baseHost}/${rawUrl.replace(/^\/+/, "")}`;
   };
 
   const handleOpenAttachment = async (att: any) => {
-    const rawUrl = att?.fileUrl || att?.url || (att?.driveFileId ? `/api/files/drive/${att.driveFileId}` : att?.driveUrl);
+    const rawUrl =
+      att?.fileUrl ||
+      att?.url ||
+      (att?.driveFileId
+        ? `/api/files/drive/${att.driveFileId}`
+        : att?.driveUrl);
     const finalUrl = getFullAttachmentUrl(rawUrl);
-    const rawName = att?.fileName || att?.originalName || att?.name || 'attachment.pdf';
-    const mimeType = (att?.mimeType || att?.fileType || '').toLowerCase();
+    const rawName =
+      att?.fileName || att?.originalName || att?.name || "attachment.pdf";
+    const mimeType = (att?.mimeType || att?.fileType || "").toLowerCase();
     const attId = att?._id || att?.id || att?.driveFileId || rawName;
 
     if (!finalUrl) {
-      Alert.alert('Invalid File', 'This attachment has no valid file URL.');
+      Alert.alert("Invalid File", "This attachment has no valid file URL.");
       return;
     }
 
     try {
       setOpeningFileId(attId);
       const token = await SecureStore.getItemAsync(STORAGE_KEYS.TOKEN);
-      
-      let ext = '.pdf';
-      const isPdf = mimeType.includes('pdf') || /\.pdf$/i.test(rawName) || finalUrl.toLowerCase().includes('.pdf');
-      if (!isPdf && rawName.includes('.')) ext = `.${rawName.split('.').pop()}`;
-      
-      const safeBaseName = rawName.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filenameWithExt = safeBaseName.toLowerCase().endsWith(ext.toLowerCase()) ? safeBaseName : `${safeBaseName}${ext}`;
+
+      let ext = ".pdf";
+      const isPdf =
+        mimeType.includes("pdf") ||
+        /\.pdf$/i.test(rawName) ||
+        finalUrl.toLowerCase().includes(".pdf");
+      if (!isPdf && rawName.includes(".")) ext = `.${rawName.split(".").pop()}`;
+
+      const safeBaseName = rawName.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const filenameWithExt = safeBaseName
+        .toLowerCase()
+        .endsWith(ext.toLowerCase())
+        ? safeBaseName
+        : `${safeBaseName}${ext}`;
       const localFileUri = `${FileSystem.cacheDirectory}${Date.now()}_${filenameWithExt}`;
 
       const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const downloadRes = await FileSystem.downloadAsync(finalUrl, localFileUri, { headers });
+      const downloadRes = await FileSystem.downloadAsync(
+        finalUrl,
+        localFileUri,
+        { headers },
+      );
 
       if (downloadRes.status === 200) {
-        if (Platform.OS === 'android') {
+        if (Platform.OS === "android") {
           try {
-            const contentUri = await FileSystem.getContentUriAsync(downloadRes.uri);
-            await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-              data: contentUri,
-              flags: 1,
-              type: isPdf ? 'application/pdf' : (att?.mimeType || '*/*'),
-            });
+            const contentUri = await FileSystem.getContentUriAsync(
+              downloadRes.uri,
+            );
+            await IntentLauncher.startActivityAsync(
+              "android.intent.action.VIEW",
+              {
+                data: contentUri,
+                flags: 1,
+                type: isPdf ? "application/pdf" : att?.mimeType || "*/*",
+              },
+            );
             return;
           } catch (e: any) {
-            console.log('IntentLauncher failed, falling back to Sharing', e);
-            if (e.message && e.message.includes('NoActivityFound')) {
-               Alert.alert('No PDF Viewer', 'No app found to open PDFs. Please install a PDF viewer from the Play Store.');
-               return;
+            console.log("IntentLauncher failed, falling back to Sharing", e);
+            if (e.message && e.message.includes("NoActivityFound")) {
+              Alert.alert(
+                "No PDF Viewer",
+                "No app found to open PDFs. Please install a PDF viewer from the Play Store.",
+              );
+              return;
             }
           }
         }
@@ -278,27 +328,31 @@ export default function DashboardScreen() {
         if (canShare) {
           try {
             await Sharing.shareAsync(downloadRes.uri, {
-              mimeType: isPdf ? 'application/pdf' : (att?.mimeType || 'application/octet-stream'),
+              mimeType: isPdf
+                ? "application/pdf"
+                : att?.mimeType || "application/octet-stream",
               dialogTitle: `Open ${rawName}`,
-              UTI: isPdf ? 'com.adobe.pdf' : undefined,
+              UTI: isPdf ? "com.adobe.pdf" : undefined,
             });
           } catch (shareErr) {
-            Alert.alert('Cannot Open File', 'There was an error opening the file. You may need to install an app that supports this file format.');
+            Alert.alert(
+              "Cannot Open File",
+              "There was an error opening the file. You may need to install an app that supports this file format.",
+            );
           }
         } else {
           await WebBrowser.openBrowserAsync(downloadRes.uri);
         }
       } else {
-        Alert.alert('Download Failed', 'Could not fetch the document.');
+        Alert.alert("Download Failed", "Could not fetch the document.");
       }
     } catch (err) {
-      console.error('File open error:', err);
-      Alert.alert('Error', 'Unable to open file.');
+      console.error("File open error:", err);
+      Alert.alert("Error", "Unable to open file.");
     } finally {
       setOpeningFileId(null);
     }
   };
-
 
   if (loading && !dashboardData) {
     return (
@@ -316,7 +370,13 @@ export default function DashboardScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[THEME.colors.primary]} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[THEME.colors.primary]}
+          />
+        }
       >
         {/* Devotional God Image Header Banner (Lord Khatu Shyam Ji, Balaji Sarkar, Shiva Ji, Radha Krishna) */}
         <DevotionalBanner />
@@ -331,18 +391,27 @@ export default function DashboardScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.redCardSub}>ADMIN CONSOLE</Text>
                 <Text style={styles.redCardTitle}>Total Projects</Text>
-                <Text style={styles.redCardValue}>{dashboardData?.totalProjects ?? 0}</Text>
+                <Text style={styles.redCardValue}>
+                  {dashboardData?.totalProjects ?? 0}
+                </Text>
                 <Text style={styles.redCardFoot}>
-                  Active: {dashboardData?.activeProjects ?? 0} | Done: {dashboardData?.completedProjects ?? 0}
+                  Active: {dashboardData?.activeProjects ?? 0} | Done:{" "}
+                  {dashboardData?.completedProjects ?? 0}
                 </Text>
               </View>
               <View style={styles.revenueBox}>
                 <Text style={styles.revenueBoxLabel}>Total Revenue</Text>
                 <Text style={styles.revenueBoxVal}>
-                  ₹{Number(dashboardData?.totalRevenue ?? 0).toLocaleString('en-IN')}
+                  ₹
+                  {Number(dashboardData?.totalRevenue ?? 0).toLocaleString(
+                    "en-IN",
+                  )}
                 </Text>
                 <Text style={styles.pendingPayLabel}>
-                  Pending: ₹{Number(dashboardData?.pendingPayments ?? 0).toLocaleString('en-IN')}
+                  Pending: ₹
+                  {Number(dashboardData?.pendingPayments ?? 0).toLocaleString(
+                    "en-IN",
+                  )}
                 </Text>
               </View>
             </View>
@@ -356,7 +425,7 @@ export default function DashboardScreen() {
             >
               <TouchableOpacity
                 style={styles.actionBtn}
-                onPress={() => router.push('/(app)/tabs/projects')}
+                onPress={() => router.push("/(app)/tabs/projects")}
                 activeOpacity={0.8}
               >
                 <Ionicons name="add-circle" size={18} color="#fff" />
@@ -364,26 +433,59 @@ export default function DashboardScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionBtnSecondary}
-                onPress={() => router.push('/(app)/quotation')}
+                onPress={() => router.push("/(app)/quotation")}
                 activeOpacity={0.8}
               >
-                <Ionicons name="document-text" size={18} color={THEME.colors.primary} />
+                <Ionicons
+                  name="document-text"
+                  size={18}
+                  color={THEME.colors.primary}
+                />
                 <Text style={styles.actionBtnSecondaryText}>Quotations</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionBtnSecondary}
-                onPress={() => router.push('/(app)/attendance')}
+                onPress={() => router.push("/(app)/attendance")}
                 activeOpacity={0.8}
               >
-                <Ionicons name="calendar" size={18} color={THEME.colors.primary} />
+                <Ionicons
+                  name="calendar"
+                  size={18}
+                  color={THEME.colors.primary}
+                />
                 <Text style={styles.actionBtnSecondaryText}>Attendance</Text>
               </TouchableOpacity>
+              {canManualAttendance && (
+                <TouchableOpacity
+                  style={styles.actionBtnSecondary}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(app)/attendance",
+                      params: { tab: "admin", openManual: "1" },
+                    })
+                  }
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name="create-outline"
+                    size={18}
+                    color={THEME.colors.primary}
+                  />
+                  <Text style={styles.actionBtnSecondaryText}>
+                    Manual Attendance
+                  </Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
                 style={styles.actionBtnSecondary}
-                onPress={() => router.push('/(app)/tabs/reports')}
+                onPress={() => router.push("/(app)/tabs/reports")}
                 activeOpacity={0.8}
               >
-                <Ionicons name="pie-chart" size={18} color={THEME.colors.primary} />
+                <Ionicons
+                  name="pie-chart"
+                  size={18}
+                  color={THEME.colors.primary}
+                />
                 <Text style={styles.actionBtnSecondaryText}>Reports</Text>
               </TouchableOpacity>
             </ScrollView>
@@ -392,49 +494,76 @@ export default function DashboardScreen() {
             <View style={styles.grid}>
               <TouchableOpacity
                 style={styles.gridItem}
-                onPress={() => router.push('/(app)/tabs/crm')}
+                onPress={() => router.push("/(app)/tabs/crm")}
                 activeOpacity={0.8}
               >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(30,144,255,0.1)' }]}>
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(30,144,255,0.1)" },
+                  ]}
+                >
                   <Ionicons name="people" size={22} color="#1E90FF" />
                 </View>
                 <Text style={styles.gridLabel}>Total Clients</Text>
-                <Text style={styles.gridValue}>{dashboardData?.totalClients ?? 0}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.gridItem}
-                onPress={() => router.push('/(app)/tabs/profile')}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(46,204,113,0.1)' }]}>
-                  <Ionicons name="person" size={22} color="#2ECC71" />
-                </View>
-                <Text style={styles.gridLabel}>Employees</Text>
                 <Text style={styles.gridValue}>
-                  {dashboardData?.activeEmployees ?? 0}
-                  <Text style={styles.gridValueSub}> / {dashboardData?.totalEmployees ?? 0}</Text>
+                  {dashboardData?.totalClients ?? 0}
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.gridItem}
-                onPress={() => router.push('/(app)/attendance')}
+                onPress={() => router.push("/(app)/tabs/profile")}
                 activeOpacity={0.8}
               >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(230,126,34,0.1)' }]}>
-                  <Ionicons name="time" size={22} color="#E67E22" />
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(46,204,113,0.1)" },
+                  ]}
+                >
+                  <Ionicons name="person" size={22} color="#2ECC71" />
                 </View>
-                <Text style={styles.gridLabel}>Today's Attendance</Text>
-                <Text style={styles.gridValue}>{dashboardData?.todayAttendance?.totalCheckedIn ?? 0}</Text>
+                <Text style={styles.gridLabel}>Employees</Text>
+                <Text style={styles.gridValue}>
+                  {dashboardData?.activeEmployees ?? 0}
+                  <Text style={styles.gridValueSub}>
+                    {" "}
+                    / {dashboardData?.totalEmployees ?? 0}
+                  </Text>
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.gridItem}
-                onPress={() => router.push('/(app)/quotation')}
+                onPress={() => router.push("/(app)/attendance")}
                 activeOpacity={0.8}
               >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(155,89,182,0.1)' }]}>
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(230,126,34,0.1)" },
+                  ]}
+                >
+                  <Ionicons name="time" size={22} color="#E67E22" />
+                </View>
+                <Text style={styles.gridLabel}>Today's Attendance</Text>
+                <Text style={styles.gridValue}>
+                  {dashboardData?.todayAttendance?.totalCheckedIn ?? 0}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.gridItem}
+                onPress={() => router.push("/(app)/quotation")}
+                activeOpacity={0.8}
+              >
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(155,89,182,0.1)" },
+                  ]}
+                >
                   <Ionicons name="document-text" size={22} color="#9B59B6" />
                 </View>
                 <Text style={styles.gridLabel}>Quotations</Text>
@@ -449,31 +578,33 @@ export default function DashboardScreen() {
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>Project Pipeline</Text>
-                <TouchableOpacity onPress={() => router.push('/(app)/tabs/projects')}>
+                <TouchableOpacity
+                  onPress={() => router.push("/(app)/tabs/projects")}
+                >
                   <Text style={styles.seeAllText}>View All</Text>
                 </TouchableOpacity>
               </View>
               <View style={styles.statusChipsContainer}>
-                <View style={[styles.statusChip, { borderColor: '#3498DB' }]}>
-                  <Text style={[styles.statusChipNum, { color: '#3498DB' }]}>
+                <View style={[styles.statusChip, { borderColor: "#3498DB" }]}>
+                  <Text style={[styles.statusChipNum, { color: "#3498DB" }]}>
                     {dashboardData?.projectSummary?.inProgress ?? 0}
                   </Text>
                   <Text style={styles.statusChipLabel}>In Progress</Text>
                 </View>
-                <View style={[styles.statusChip, { borderColor: '#E67E22' }]}>
-                  <Text style={[styles.statusChipNum, { color: '#E67E22' }]}>
+                <View style={[styles.statusChip, { borderColor: "#E67E22" }]}>
+                  <Text style={[styles.statusChipNum, { color: "#E67E22" }]}>
                     {dashboardData?.projectSummary?.planning ?? 0}
                   </Text>
                   <Text style={styles.statusChipLabel}>Planning</Text>
                 </View>
-                <View style={[styles.statusChip, { borderColor: '#95A5A6' }]}>
-                  <Text style={[styles.statusChipNum, { color: '#95A5A6' }]}>
+                <View style={[styles.statusChip, { borderColor: "#95A5A6" }]}>
+                  <Text style={[styles.statusChipNum, { color: "#95A5A6" }]}>
                     {dashboardData?.projectSummary?.onHold ?? 0}
                   </Text>
                   <Text style={styles.statusChipLabel}>On Hold</Text>
                 </View>
-                <View style={[styles.statusChip, { borderColor: '#2ECC71' }]}>
-                  <Text style={[styles.statusChipNum, { color: '#2ECC71' }]}>
+                <View style={[styles.statusChip, { borderColor: "#2ECC71" }]}>
+                  <Text style={[styles.statusChipNum, { color: "#2ECC71" }]}>
                     {dashboardData?.projectSummary?.completed ?? 0}
                   </Text>
                   <Text style={styles.statusChipLabel}>Completed</Text>
@@ -484,12 +615,19 @@ export default function DashboardScreen() {
             {/* Recent Activities from Audit Log */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Live Activity Feed</Text>
-              {dashboardData?.recentActivities && dashboardData.recentActivities.length > 0 ? (
+              {dashboardData?.recentActivities &&
+              dashboardData.recentActivities.length > 0 ? (
                 dashboardData.recentActivities.map((item: any) => (
                   <View key={item.id} style={styles.activityItem}>
                     <View style={styles.activityIconWrap}>
                       <Ionicons
-                        name={item.icon === 'briefcase' ? 'briefcase-outline' : item.icon === 'camera' ? 'camera-outline' : 'checkbox-outline'}
+                        name={
+                          item.icon === "briefcase"
+                            ? "briefcase-outline"
+                            : item.icon === "camera"
+                              ? "camera-outline"
+                              : "checkbox-outline"
+                        }
                         size={16}
                         color={THEME.colors.primary}
                       />
@@ -497,11 +635,11 @@ export default function DashboardScreen() {
                     <View style={styles.activityInfo}>
                       <Text style={styles.activityTitle}>{item.title}</Text>
                       <Text style={styles.activityTime}>
-                        {new Date(item.date).toLocaleDateString('en-IN', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
+                        {new Date(item.date).toLocaleDateString("en-IN", {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
                         })}
                       </Text>
                     </View>
@@ -521,18 +659,33 @@ export default function DashboardScreen() {
             <View style={styles.empWelcomeCard}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.empWelcomeGreet}>
-                  {new Date().getHours() < 12 ? 'Good Morning' : new Date().getHours() < 17 ? 'Good Afternoon' : 'Good Evening'},
+                  {new Date().getHours() < 12
+                    ? "Good Morning"
+                    : new Date().getHours() < 17
+                      ? "Good Afternoon"
+                      : "Good Evening"}
+                  ,
                 </Text>
-                <Text style={styles.empWelcomeName}>{dashboardData?.welcomeName || user?.name || 'Employee'}</Text>
+                <Text style={styles.empWelcomeName}>
+                  {dashboardData?.welcomeName || user?.name || "Employee"}
+                </Text>
                 <View style={styles.empBadge}>
-                  <Text style={styles.empBadgeText}>{dashboardData?.designation || user?.designation || 'Team Member'}</Text>
+                  <Text style={styles.empBadgeText}>
+                    {dashboardData?.designation ||
+                      user?.designation ||
+                      "Team Member"}
+                  </Text>
                   {dashboardData?.employeeId ? (
-                    <Text style={styles.empBadgeId}>ID: {dashboardData.employeeId}</Text>
+                    <Text style={styles.empBadgeId}>
+                      ID: {dashboardData.employeeId}
+                    </Text>
                   ) : null}
                 </View>
               </View>
               <View style={styles.empAvatarCircle}>
-                <Text style={styles.empAvatarText}>{(dashboardData?.welcomeName || user?.name || 'E').charAt(0)}</Text>
+                <Text style={styles.empAvatarText}>
+                  {(dashboardData?.welcomeName || user?.name || "E").charAt(0)}
+                </Text>
               </View>
             </View>
 
@@ -541,24 +694,53 @@ export default function DashboardScreen() {
               <View style={styles.salaryCardContainer}>
                 <View style={styles.salaryCardHeader}>
                   <View>
-                    <Text style={styles.salaryCardTitle}>My Salary &amp; Overtime</Text>
-                    <Text style={styles.salaryCardSub}>Monthly Base + Overtime Earnings</Text>
+                    <Text style={styles.salaryCardTitle}>
+                      My Salary &amp; Overtime
+                    </Text>
+                    <Text style={styles.salaryCardSub}>
+                      Monthly Base + Overtime Earnings
+                    </Text>
                   </View>
-                  {(user?.accessStatus === 'APPROVED' && user?.salaryStatus !== 'NOT_SET') && (
-                    <TouchableOpacity onPress={() => router.push('/(app)/salary')}>
-                      <Text style={styles.seeAllText}>View Payslips</Text>
-                    </TouchableOpacity>
-                  )}
+                  {user?.accessStatus === "APPROVED" &&
+                    user?.salaryStatus !== "NOT_SET" && (
+                      <TouchableOpacity
+                        onPress={() => router.push("/(app)/salary")}
+                      >
+                        <Text style={styles.seeAllText}>View Payslips</Text>
+                      </TouchableOpacity>
+                    )}
                 </View>
 
-                {(!user?.accessStatus || user?.accessStatus === 'PENDING' || user?.salaryStatus === 'NOT_SET') ? (
-                  <View style={{ paddingVertical: 15, alignItems: 'center' }}>
-                    <Ionicons name="time-outline" size={32} color="#9CA3AF" style={{ marginBottom: 8 }} />
-                    <Text style={{ color: '#4B5563', fontSize: 14, textAlign: 'center', fontWeight: '500' }}>
+                {!user?.accessStatus ||
+                user?.accessStatus === "PENDING" ||
+                user?.salaryStatus === "NOT_SET" ? (
+                  <View style={{ paddingVertical: 15, alignItems: "center" }}>
+                    <Ionicons
+                      name="time-outline"
+                      size={32}
+                      color="#9CA3AF"
+                      style={{ marginBottom: 8 }}
+                    />
+                    <Text
+                      style={{
+                        color: "#4B5563",
+                        fontSize: 14,
+                        textAlign: "center",
+                        fontWeight: "500",
+                      }}
+                    >
                       Pending Admin Approval
                     </Text>
-                    <Text style={{ color: '#6B7280', fontSize: 12, textAlign: 'center', marginTop: 4 }}>
-                      Your salary details will appear here once the admin sets them up.
+                    <Text
+                      style={{
+                        color: "#6B7280",
+                        fontSize: 12,
+                        textAlign: "center",
+                        marginTop: 4,
+                      }}
+                    >
+                      Your salary details will appear here once the admin sets
+                      them up.
                     </Text>
                   </View>
                 ) : (
@@ -566,22 +748,49 @@ export default function DashboardScreen() {
                     <View style={styles.salaryRow}>
                       <View style={styles.salaryItem}>
                         <Text style={styles.salaryItemLabel}>Base Salary</Text>
-                        <Text style={styles.salaryItemVal}>₹{Number(dashboardData?.mySalary?.basicSalary || user?.salary || 0).toLocaleString('en-IN')}</Text>
+                        <Text style={styles.salaryItemVal}>
+                          ₹
+                          {Number(
+                            dashboardData?.mySalary?.basicSalary ||
+                              user?.salary ||
+                              0,
+                          ).toLocaleString("en-IN")}
+                        </Text>
                       </View>
                       <View style={styles.salaryItem}>
                         <Text style={styles.salaryItemLabel}>Overtime</Text>
-                        <Text style={[styles.salaryItemVal, { color: '#D97706' }]}>{dashboardData?.mySalary?.overtimeHours || 0} hrs</Text>
+                        <Text
+                          style={[styles.salaryItemVal, { color: "#D97706" }]}
+                        >
+                          {dashboardData?.mySalary?.overtimeHours || 0} hrs
+                        </Text>
                       </View>
                       <View style={styles.salaryItem}>
                         <Text style={styles.salaryItemLabel}>OT Payment</Text>
-                        <Text style={[styles.salaryItemVal, { color: '#7A131A' }]}>+₹{Number(dashboardData?.mySalary?.overtimePayment || 0).toLocaleString('en-IN')}</Text>
+                        <Text
+                          style={[styles.salaryItemVal, { color: "#7A131A" }]}
+                        >
+                          +₹
+                          {Number(
+                            dashboardData?.mySalary?.overtimePayment || 0,
+                          ).toLocaleString("en-IN")}
+                        </Text>
                       </View>
                     </View>
 
                     <View style={styles.salaryTotalDivider} />
                     <View style={styles.salaryTotalRow}>
-                      <Text style={styles.salaryTotalLabel}>Total Payable Salary</Text>
-                      <Text style={styles.salaryTotalVal}>₹{Number(dashboardData?.mySalary?.netSalary || user?.salary || 0).toLocaleString('en-IN')}</Text>
+                      <Text style={styles.salaryTotalLabel}>
+                        Total Payable Salary
+                      </Text>
+                      <Text style={styles.salaryTotalVal}>
+                        ₹
+                        {Number(
+                          dashboardData?.mySalary?.netSalary ||
+                            user?.salary ||
+                            0,
+                        ).toLocaleString("en-IN")}
+                      </Text>
                     </View>
                   </>
                 )}
@@ -593,9 +802,15 @@ export default function DashboardScreen() {
               <View style={styles.attWidget}>
                 <View style={styles.attHeaderRow}>
                   <View>
-                    <Text style={styles.attWidgetTitle}>Today's Attendance</Text>
+                    <Text style={styles.attWidgetTitle}>
+                      Today's Attendance
+                    </Text>
                     <Text style={styles.attWidgetDate}>
-                      {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}
+                      {new Date().toLocaleDateString("en-IN", {
+                        weekday: "long",
+                        day: "numeric",
+                        month: "short",
+                      })}
                     </Text>
                   </View>
                   <View
@@ -614,7 +829,9 @@ export default function DashboardScreen() {
                           : styles.attStatusTextPending,
                       ]}
                     >
-                      {dashboardData?.todayAttendance?.isCheckedIn ? 'Checked In' : 'Not Checked In'}
+                      {dashboardData?.todayAttendance?.isCheckedIn
+                        ? "Checked In"
+                        : "Not Checked In"}
                     </Text>
                   </View>
                 </View>
@@ -632,28 +849,34 @@ export default function DashboardScreen() {
                   <TouchableOpacity
                     style={[
                       styles.attBtn,
-                      dashboardData?.todayAttendance?.isCheckedIn ? styles.attBtnCheckout : styles.attBtnCheckin,
+                      dashboardData?.todayAttendance?.isCheckedIn
+                        ? styles.attBtnCheckout
+                        : styles.attBtnCheckin,
                     ]}
-                    onPress={() => router.push('/(app)/attendance')}
+                    onPress={() => router.push("/(app)/attendance")}
                     activeOpacity={0.8}
                   >
                     <Ionicons
-                      name={dashboardData?.todayAttendance?.isCheckedIn ? 'log-out-outline' : 'camera-outline'}
+                      name={
+                        dashboardData?.todayAttendance?.isCheckedIn
+                          ? "log-out-outline"
+                          : "camera-outline"
+                      }
                       size={18}
                       color="#fff"
                     />
                     <Text style={styles.attBtnText}>
                       {dashboardData?.todayAttendance?.isCheckedIn
                         ? dashboardData?.todayAttendance?.isCheckedOut
-                          ? 'Completed Today'
-                          : 'Selfie Check Out'
-                        : 'Selfie Check In'}
+                          ? "Completed Today"
+                          : "Selfie Check Out"
+                        : "Selfie Check In"}
                     </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={styles.attDetailsBtn}
-                    onPress={() => router.push('/(app)/attendance')}
+                    onPress={() => router.push("/(app)/attendance")}
                     activeOpacity={0.8}
                   >
                     <Text style={styles.attDetailsBtnText}>View Logs</Text>
@@ -665,25 +888,32 @@ export default function DashboardScreen() {
             {/* My Projects Summary */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                >
                   <Text style={styles.sectionTitle}>My Projects</Text>
                   <View style={styles.countPill}>
-                    <Text style={styles.countPillText}>{dashboardData?.myProjects?.total ?? 0}</Text>
+                    <Text style={styles.countPillText}>
+                      {dashboardData?.myProjects?.total ?? 0}
+                    </Text>
                   </View>
                 </View>
-                <TouchableOpacity onPress={() => router.push('/(app)/tabs/projects')}>
+                <TouchableOpacity
+                  onPress={() => router.push("/(app)/tabs/projects")}
+                >
                   <Text style={styles.seeAllText}>See All</Text>
                 </TouchableOpacity>
               </View>
 
-              {dashboardData?.myProjects?.list && dashboardData.myProjects.list.length > 0 ? (
+              {dashboardData?.myProjects?.list &&
+              dashboardData.myProjects.list.length > 0 ? (
                 dashboardData.myProjects.list.map((proj: any) => (
                   <TouchableOpacity
                     key={proj._id}
                     style={styles.empProjectCard}
                     onPress={() =>
                       router.push({
-                        pathname: '/(app)/project-detail',
+                        pathname: "/(app)/project-detail",
                         params: { id: proj._id },
                       } as any)
                     }
@@ -694,16 +924,24 @@ export default function DashboardScreen() {
                         <Text style={styles.empProjTitle} numberOfLines={1}>
                           {proj.name}
                         </Text>
-                        <Text style={styles.empProjClient}>Client: {proj.client}</Text>
+                        <Text style={styles.empProjClient}>
+                          Client: {proj.client}
+                        </Text>
                       </View>
                       <View style={styles.roleTag}>
-                        <Text style={styles.roleTagText}>{proj.myRole || 'Team Member'}</Text>
+                        <Text style={styles.roleTagText}>
+                          {proj.myRole || "Team Member"}
+                        </Text>
                       </View>
                     </View>
 
                     {proj.projectAddress ? (
                       <View style={styles.locRow}>
-                        <Ionicons name="location-outline" size={14} color="#777" />
+                        <Ionicons
+                          name="location-outline"
+                          size={14}
+                          color="#777"
+                        />
                         <Text style={styles.locText} numberOfLines={1}>
                           {proj.projectAddress}
                         </Text>
@@ -713,17 +951,28 @@ export default function DashboardScreen() {
                     {/* Progress Bar */}
                     <View style={styles.progressRow}>
                       <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: `${proj.progress || 0}%` }]} />
+                        <View
+                          style={[
+                            styles.progressBarFill,
+                            { width: `${proj.progress || 0}%` },
+                          ]}
+                        />
                       </View>
-                      <Text style={styles.progressVal}>{proj.progress || 0}%</Text>
+                      <Text style={styles.progressVal}>
+                        {proj.progress || 0}%
+                      </Text>
                     </View>
                   </TouchableOpacity>
                 ))
               ) : (
                 <View style={styles.emptyCard}>
                   <Ionicons name="briefcase-outline" size={36} color="#bbb" />
-                  <Text style={styles.emptyCardTitle}>No Projects Assigned</Text>
-                  <Text style={styles.emptyCardSub}>When an Admin assigns you to a project, it will appear here.</Text>
+                  <Text style={styles.emptyCardTitle}>
+                    No Projects Assigned
+                  </Text>
+                  <Text style={styles.emptyCardSub}>
+                    When an Admin assigns you to a project, it will appear here.
+                  </Text>
                 </View>
               )}
             </View>
@@ -731,26 +980,35 @@ export default function DashboardScreen() {
             {/* My Tasks Section */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                >
                   <Text style={styles.sectionTitle}>My Tasks</Text>
-                  <View style={[styles.countPill, { backgroundColor: '#E67E22' }]}>
-                    <Text style={styles.countPillText}>{dashboardData?.myTasks?.pending ?? 0} Pending</Text>
+                  <View
+                    style={[styles.countPill, { backgroundColor: "#E67E22" }]}
+                  >
+                    <Text style={styles.countPillText}>
+                      {dashboardData?.myTasks?.pending ?? 0} Pending
+                    </Text>
                   </View>
                 </View>
               </View>
 
-              {dashboardData?.myTasks?.topTasks && dashboardData.myTasks.topTasks.length > 0 ? (
+              {dashboardData?.myTasks?.topTasks &&
+              dashboardData.myTasks.topTasks.length > 0 ? (
                 dashboardData.myTasks.topTasks.map((task: any) => (
                   <View key={task._id} style={styles.empTaskCard}>
                     <View style={styles.empTaskHeader}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.empTaskTitle}>{task.name}</Text>
-                        <Text style={styles.empTaskProj}>{task.projectName}</Text>
+                        <Text style={styles.empTaskProj}>
+                          {task.projectName}
+                        </Text>
                       </View>
                       <View
                         style={[
                           styles.priorityBadge,
-                          task.priority === 'Urgent' || task.priority === 'High'
+                          task.priority === "Urgent" || task.priority === "High"
                             ? styles.priorityHigh
                             : styles.priorityMedium,
                         ]}
@@ -761,14 +1019,19 @@ export default function DashboardScreen() {
 
                     <View style={styles.empTaskFooter}>
                       <Text style={styles.taskStatusText}>
-                        Status:{' '}
-                        <Text style={{ fontWeight: '700', color: THEME.colors.primary }}>
-                          {task.status === 'Blocked'
-                            ? 'On Hold'
-                            : task.status === 'To Do'
-                            ? 'Pending'
-                            : task.status}
-                        </Text>{' '}
+                        Status:{" "}
+                        <Text
+                          style={{
+                            fontWeight: "700",
+                            color: THEME.colors.primary,
+                          }}
+                        >
+                          {task.status === "Blocked"
+                            ? "On Hold"
+                            : task.status === "To Do"
+                              ? "Pending"
+                              : task.status}
+                        </Text>{" "}
                         ({task.progress || 0}%)
                       </Text>
                       <TouchableOpacity
@@ -777,13 +1040,15 @@ export default function DashboardScreen() {
                           setSelectedTask(task);
                           setTaskProgressInput(String(task.progress || 0));
                           const initialStatus =
-                            task.status === 'Blocked' || task.status === 'On Hold'
-                              ? 'On Hold'
-                              : task.status === 'To Do' || task.status === 'Pending'
-                              ? 'Pending'
-                              : task.status || 'In Progress';
+                            task.status === "Blocked" ||
+                            task.status === "On Hold"
+                              ? "On Hold"
+                              : task.status === "To Do" ||
+                                  task.status === "Pending"
+                                ? "Pending"
+                                : task.status || "In Progress";
                           setTaskStatusInput(initialStatus);
-                          setTaskCommentInput('');
+                          setTaskCommentInput("");
                           setTaskModalImages([]);
                         }}
                         activeOpacity={0.8}
@@ -797,7 +1062,9 @@ export default function DashboardScreen() {
                 <View style={styles.emptyCard}>
                   <Ionicons name="checkbox-outline" size={32} color="#2ECC71" />
                   <Text style={styles.emptyCardTitle}>All Caught Up!</Text>
-                  <Text style={styles.emptyCardSub}>You have no pending tasks right now.</Text>
+                  <Text style={styles.emptyCardSub}>
+                    You have no pending tasks right now.
+                  </Text>
                 </View>
               )}
             </View>
@@ -806,10 +1073,15 @@ export default function DashboardScreen() {
             <View style={styles.grid}>
               <TouchableOpacity
                 style={styles.gridItem}
-                onPress={() => router.push('/(app)/attendance')}
+                onPress={() => router.push("/(app)/attendance")}
                 activeOpacity={0.8}
               >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(52,152,219,0.1)' }]}>
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(52,152,219,0.1)" },
+                  ]}
+                >
                   <Ionicons name="calendar-outline" size={22} color="#3498DB" />
                 </View>
                 <Text style={styles.gridLabel}>Available Leave</Text>
@@ -821,10 +1093,15 @@ export default function DashboardScreen() {
 
               <TouchableOpacity
                 style={styles.gridItem}
-                onPress={() => router.push('/(app)/salary')}
+                onPress={() => router.push("/(app)/salary")}
                 activeOpacity={0.8}
               >
-                <View style={[styles.gridIconWrap, { backgroundColor: 'rgba(46,204,113,0.1)' }]}>
+                <View
+                  style={[
+                    styles.gridIconWrap,
+                    { backgroundColor: "rgba(46,204,113,0.1)" },
+                  ]}
+                >
                   <Ionicons name="cash-outline" size={22} color="#2ECC71" />
                 </View>
                 <Text style={styles.gridLabel}>My Payslips</Text>
@@ -857,14 +1134,24 @@ export default function DashboardScreen() {
               >
                 <View style={styles.modalBody}>
                   <Text style={styles.modalTaskName}>{selectedTask.name}</Text>
-                  <Text style={styles.modalTaskProject}>{selectedTask.projectName || 'General Operations'}</Text>
+                  <Text style={styles.modalTaskProject}>
+                    {selectedTask.projectName || "General Operations"}
+                  </Text>
 
                   {/* Super Admin / Admin Assigned Attachments & Documents */}
-                  {((selectedTask.attachments && selectedTask.attachments.length > 0) || selectedTask.pdfUrl) && (
+                  {((selectedTask.attachments &&
+                    selectedTask.attachments.length > 0) ||
+                    selectedTask.pdfUrl) && (
                     <View style={styles.adminAttachmentsBox}>
                       <View style={styles.adminAttachmentsHeader}>
-                        <Ionicons name="document-attach-outline" size={16} color={THEME.colors.primary} />
-                        <Text style={styles.adminAttachmentsTitle}>Assigned by Superadmin / Admin:</Text>
+                        <Ionicons
+                          name="document-attach-outline"
+                          size={16}
+                          color={THEME.colors.primary}
+                        />
+                        <Text style={styles.adminAttachmentsTitle}>
+                          Assigned by Superadmin / Admin:
+                        </Text>
                       </View>
 
                       {selectedTask.pdfUrl && (
@@ -873,8 +1160,8 @@ export default function DashboardScreen() {
                           onPress={() =>
                             handleOpenAttachment({
                               fileUrl: selectedTask.pdfUrl,
-                              mimeType: 'application/pdf',
-                              originalName: 'Task_Document.pdf',
+                              mimeType: "application/pdf",
+                              originalName: "Task_Document.pdf",
                             })
                           }
                           disabled={!!openingFileId}
@@ -882,52 +1169,94 @@ export default function DashboardScreen() {
                           {openingFileId ? (
                             <ActivityIndicator size="small" color="#fff" />
                           ) : (
-                            <Ionicons name="document-text" size={16} color="#fff" />
+                            <Ionicons
+                              name="document-text"
+                              size={16}
+                              color="#fff"
+                            />
                           )}
                           <Text style={styles.attachedDocBtnText}>
-                            {openingFileId ? 'Opening PDF...' : 'View Attached Document (PDF)'}
+                            {openingFileId
+                              ? "Opening PDF..."
+                              : "View Attached Document (PDF)"}
                           </Text>
                         </TouchableOpacity>
                       )}
 
-                      {selectedTask.attachments && selectedTask.attachments.length > 0 && (
-                        <View style={{ gap: 6, marginTop: 6 }}>
-                          {selectedTask.attachments.map((att: any, idx: number) => {
-                            const isImg =
-                              (att.fileType || att.mimeType || '').startsWith('image/') ||
-                              /\.(jpg|jpeg|png|webp|gif)$/i.test(att.originalName || att.fileName || '');
-                            const fullUrl = getFullAttachmentUrl(att.url || att.fileUrl || att.driveUrl);
-                            return (
-                              <View key={att._id || idx} style={styles.attachmentItemRow}>
-                                {isImg && fullUrl ? (
-                                  <TouchableOpacity onPress={() => setPreviewImageUrl(fullUrl)}>
-                                    <Image source={{ uri: fullUrl }} style={styles.attachmentThumbSmall} />
-                                  </TouchableOpacity>
-                                ) : (
-                                  <Ionicons name="document-outline" size={20} color="#555" />
-                                )}
-                                <Text style={styles.attachmentItemName} numberOfLines={1}>
-                                  {att.originalName || att.fileName || `Attachment #${idx + 1}`}
-                                </Text>
-                                {fullUrl ? (
-                                  <TouchableOpacity
-                                    style={styles.viewFileBtn}
-                                    onPress={() =>
-                                      isImg ? setPreviewImageUrl(fullUrl) : handleOpenAttachment(att)
-                                    }
+                      {selectedTask.attachments &&
+                        selectedTask.attachments.length > 0 && (
+                          <View style={{ gap: 6, marginTop: 6 }}>
+                            {selectedTask.attachments.map(
+                              (att: any, idx: number) => {
+                                const isImg =
+                                  (
+                                    att.fileType ||
+                                    att.mimeType ||
+                                    ""
+                                  ).startsWith("image/") ||
+                                  /\.(jpg|jpeg|png|webp|gif)$/i.test(
+                                    att.originalName || att.fileName || "",
+                                  );
+                                const fullUrl = getFullAttachmentUrl(
+                                  att.url || att.fileUrl || att.driveUrl,
+                                );
+                                return (
+                                  <View
+                                    key={att._id || idx}
+                                    style={styles.attachmentItemRow}
                                   >
-                                    <Text style={styles.viewFileBtnText}>{isImg ? 'View' : 'Open'}</Text>
-                                  </TouchableOpacity>
-                                ) : null}
-                              </View>
-                            );
-                          })}
-                        </View>
-                      )}
+                                    {isImg && fullUrl ? (
+                                      <TouchableOpacity
+                                        onPress={() =>
+                                          setPreviewImageUrl(fullUrl)
+                                        }
+                                      >
+                                        <Image
+                                          source={{ uri: fullUrl }}
+                                          style={styles.attachmentThumbSmall}
+                                        />
+                                      </TouchableOpacity>
+                                    ) : (
+                                      <Ionicons
+                                        name="document-outline"
+                                        size={20}
+                                        color="#555"
+                                      />
+                                    )}
+                                    <Text
+                                      style={styles.attachmentItemName}
+                                      numberOfLines={1}
+                                    >
+                                      {att.originalName ||
+                                        att.fileName ||
+                                        `Attachment #${idx + 1}`}
+                                    </Text>
+                                    {fullUrl ? (
+                                      <TouchableOpacity
+                                        style={styles.viewFileBtn}
+                                        onPress={() =>
+                                          isImg
+                                            ? setPreviewImageUrl(fullUrl)
+                                            : handleOpenAttachment(att)
+                                        }
+                                      >
+                                        <Text style={styles.viewFileBtnText}>
+                                          {isImg ? "View" : "Open"}
+                                        </Text>
+                                      </TouchableOpacity>
+                                    ) : null}
+                                  </View>
+                                );
+                              },
+                            )}
+                          </View>
+                        )}
                     </View>
                   )}
 
-                  <Text style={styles.inputLabel}>Progress Percentage (0 - 100%):</Text>
+                  <Text style={styles.inputLabel}>
+                    Progress Percentage (0 - 100%):
+                  </Text>
                   <TextInput
                     style={styles.textInput}
                     keyboardType="number-pad"
@@ -938,33 +1267,40 @@ export default function DashboardScreen() {
 
                   <Text style={styles.inputLabel}>Status:</Text>
                   <View style={styles.modalStatusRow}>
-                    {['Pending', 'In Progress', 'On Hold', 'Completed'].map((st) => (
-                      <TouchableOpacity
-                        key={st}
-                        style={[
-                          styles.modalStatusChip,
-                          taskStatusInput === st && styles.modalStatusChipActive,
-                        ]}
-                        onPress={() => {
-                          setTaskStatusInput(st);
-                          if (st === 'Completed') setTaskProgressInput('100');
-                        }}
-                      >
-                        <Text
+                    {["Pending", "In Progress", "On Hold", "Completed"].map(
+                      (st) => (
+                        <TouchableOpacity
+                          key={st}
                           style={[
-                            styles.modalStatusChipText,
-                            taskStatusInput === st && styles.modalStatusChipTextActive,
+                            styles.modalStatusChip,
+                            taskStatusInput === st &&
+                              styles.modalStatusChipActive,
                           ]}
+                          onPress={() => {
+                            setTaskStatusInput(st);
+                            if (st === "Completed") setTaskProgressInput("100");
+                          }}
                         >
-                          {st}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+                          <Text
+                            style={[
+                              styles.modalStatusChipText,
+                              taskStatusInput === st &&
+                                styles.modalStatusChipTextActive,
+                            ]}
+                          >
+                            {st}
+                          </Text>
+                        </TouchableOpacity>
+                      ),
+                    )}
                   </View>
 
                   <Text style={styles.inputLabel}>Comment / Work Done:</Text>
                   <TextInput
-                    style={[styles.textInput, { height: 70, textAlignVertical: 'top' }]}
+                    style={[
+                      styles.textInput,
+                      { height: 70, textAlignVertical: "top" },
+                    ]}
                     multiline
                     value={taskCommentInput}
                     onChangeText={setTaskCommentInput}
@@ -973,7 +1309,9 @@ export default function DashboardScreen() {
 
                   {/* Upload Images / Camera Proof Option */}
                   <View style={styles.uploadSectionBox}>
-                    <Text style={styles.inputLabel}>📸 Upload Images / Proof of Work:</Text>
+                    <Text style={styles.inputLabel}>
+                      📸 Upload Images / Proof of Work:
+                    </Text>
                     <View style={styles.uploadBtnRow}>
                       <TouchableOpacity
                         style={styles.uploadProofBtn}
@@ -981,16 +1319,23 @@ export default function DashboardScreen() {
                         activeOpacity={0.8}
                       >
                         <Ionicons name="camera" size={18} color="#fff" />
-                        <Text style={styles.uploadProofBtnText}>Take Photo</Text>
+                        <Text style={styles.uploadProofBtnText}>
+                          Take Photo
+                        </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={[styles.uploadProofBtn, { backgroundColor: '#374151' }]}
+                        style={[
+                          styles.uploadProofBtn,
+                          { backgroundColor: "#374151" },
+                        ]}
                         onPress={handlePickGallery}
                         activeOpacity={0.8}
                       >
                         <Ionicons name="images" size={18} color="#fff" />
-                        <Text style={styles.uploadProofBtnText}>From Gallery</Text>
+                        <Text style={styles.uploadProofBtnText}>
+                          From Gallery
+                        </Text>
                       </TouchableOpacity>
                     </View>
 
@@ -998,20 +1343,42 @@ export default function DashboardScreen() {
                     {taskModalImages.length > 0 && (
                       <View style={styles.previewStripContainer}>
                         <Text style={styles.previewCountText}>
-                          {taskModalImages.length} photo{taskModalImages.length > 1 ? 's' : ''} attached:
+                          {taskModalImages.length} photo
+                          {taskModalImages.length > 1 ? "s" : ""} attached:
                         </Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.previewScroll}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.previewScroll}
+                        >
                           {taskModalImages.map((uri, idx) => (
-                            <View key={uri + idx} style={styles.previewThumbWrap}>
-                              <TouchableOpacity onPress={() => setPreviewImageUrl(uri)}>
-                                <Image source={{ uri }} style={styles.previewThumbImg} />
+                            <View
+                              key={uri + idx}
+                              style={styles.previewThumbWrap}
+                            >
+                              <TouchableOpacity
+                                onPress={() => setPreviewImageUrl(uri)}
+                              >
+                                <Image
+                                  source={{ uri }}
+                                  style={styles.previewThumbImg}
+                                />
                               </TouchableOpacity>
                               <TouchableOpacity
                                 style={styles.removeThumbBadge}
                                 onPress={() => handleRemoveTaskImage(idx)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                hitSlop={{
+                                  top: 8,
+                                  bottom: 8,
+                                  left: 8,
+                                  right: 8,
+                                }}
                               >
-                                <Ionicons name="close-circle" size={20} color="#DC2626" />
+                                <Ionicons
+                                  name="close-circle"
+                                  size={20}
+                                  color="#DC2626"
+                                />
                               </TouchableOpacity>
                             </View>
                           ))}
@@ -1062,86 +1429,96 @@ export default function DashboardScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  centerRoot: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#fff' },
-  loadingText: { marginTop: 12, fontSize: 14, color: '#666', fontWeight: '500' },
+  centerRoot: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#fff",
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: "#666",
+    fontWeight: "500",
+  },
   scroll: { flex: 1 },
   scrollContent: { padding: 16, paddingBottom: 40 },
 
   // Salary Card Styles
   salaryCardContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: "#FFFFFF",
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: "#E2E8F0",
     marginBottom: 12,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.03,
     shadowRadius: 4,
     elevation: 2,
   },
   salaryCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 14,
   },
   salaryCardTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: "700",
+    color: "#0F172A",
   },
   salaryCardSub: {
     fontSize: 11,
-    color: '#64748B',
+    color: "#64748B",
     marginTop: 2,
   },
   salaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    justifyContent: "space-between",
     gap: 8,
     marginBottom: 12,
   },
   salaryItem: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: "#F8FAFC",
     borderRadius: 10,
     padding: 10,
-    alignItems: 'center',
+    alignItems: "center",
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: "#F1F5F9",
   },
   salaryItemLabel: {
     fontSize: 10,
-    fontWeight: '600',
-    color: '#64748B',
-    textTransform: 'uppercase',
+    fontWeight: "600",
+    color: "#64748B",
+    textTransform: "uppercase",
   },
   salaryItemVal: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: "700",
+    color: "#0F172A",
     marginTop: 4,
   },
   salaryTotalDivider: {
     height: 1,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: "#E2E8F0",
     marginVertical: 8,
   },
   salaryTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   salaryTotalLabel: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: "700",
+    color: "#0F172A",
   },
   salaryTotalVal: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: "800",
     color: THEME.colors.primary,
   },
 
@@ -1150,9 +1527,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
     borderRadius: 18,
     padding: 18,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 16,
     shadowColor: THEME.colors.primary,
     shadowOffset: { width: 0, height: 4 },
@@ -1161,46 +1538,46 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   redCardSub: {
-    color: 'rgba(255,255,255,0.7)',
+    color: "rgba(255,255,255,0.7)",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 1,
     marginBottom: 4,
   },
   redCardTitle: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   redCardValue: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 34,
-    fontWeight: '800',
+    fontWeight: "800",
     marginVertical: 4,
   },
   redCardFoot: {
-    color: 'rgba(255,255,255,0.85)',
+    color: "rgba(255,255,255,0.85)",
     fontSize: 12,
   },
   revenueBox: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: "rgba(255,255,255,0.15)",
     padding: 12,
     borderRadius: 12,
-    alignItems: 'flex-end',
+    alignItems: "flex-end",
   },
   revenueBoxLabel: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   revenueBoxVal: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: "800",
     marginTop: 2,
   },
   pendingPayLabel: {
-    color: 'rgba(255,255,255,0.8)',
+    color: "rgba(255,255,255,0.8)",
     fontSize: 10,
     marginTop: 4,
   },
@@ -1212,15 +1589,15 @@ const styles = StyleSheet.create({
   },
   actionRowContainer: {
     paddingHorizontal: 16,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 10,
-    alignItems: 'center',
+    alignItems: "center",
   },
   actionBtn: {
     backgroundColor: THEME.colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
     paddingVertical: 10,
     paddingHorizontal: 16,
@@ -1231,96 +1608,96 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
-  actionBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  actionBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
   actionBtnSecondary: {
-    backgroundColor: '#fff',
+    backgroundColor: "#fff",
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: "#E2E8F0",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 24,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 2,
     elevation: 1,
   },
-  actionBtnSecondaryText: { color: '#1E293B', fontSize: 13, fontWeight: '700' },
+  actionBtnSecondaryText: { color: "#1E293B", fontSize: 13, fontWeight: "700" },
 
   // Grid
   grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 12,
     marginBottom: 16,
   },
   gridItem: {
-    backgroundColor: '#fff',
-    width: '48%',
+    backgroundColor: "#fff",
+    width: "48%",
     padding: 16,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: "#eee",
   },
   gridIconWrap: {
     width: 38,
     height: 38,
     borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginBottom: 10,
   },
   gridLabel: {
     fontSize: 12,
-    color: '#666',
-    fontWeight: '500',
+    color: "#666",
+    fontWeight: "500",
   },
   gridValue: {
     fontSize: 20,
-    fontWeight: '800',
-    color: '#111',
+    fontWeight: "800",
+    color: "#111",
     marginTop: 4,
   },
   gridValueSub: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#888',
+    fontWeight: "500",
+    color: "#888",
   },
 
   // Sections
   section: {
-    backgroundColor: '#fff',
+    backgroundColor: "#fff",
     padding: 16,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: "#eee",
     marginBottom: 16,
   },
   sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 12,
   },
   sectionTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#111',
+    fontWeight: "700",
+    color: "#111",
   },
   seeAllText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
     color: THEME.colors.primary,
   },
 
   // Status Chips
   statusChipsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    justifyContent: "space-between",
     gap: 8,
   },
   statusChip: {
@@ -1328,108 +1705,136 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1.5,
-    alignItems: 'center',
-    backgroundColor: '#FAF9F6',
+    alignItems: "center",
+    backgroundColor: "#FAF9F6",
   },
-  statusChipNum: { fontSize: 18, fontWeight: '800' },
-  statusChipLabel: { fontSize: 10, color: '#555', marginTop: 2, fontWeight: '600' },
+  statusChipNum: { fontSize: 18, fontWeight: "800" },
+  statusChipLabel: {
+    fontSize: 10,
+    color: "#555",
+    marginTop: 2,
+    fontWeight: "600",
+  },
 
   // Activity feed
   activityItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f4f4f4',
+    borderBottomColor: "#f4f4f4",
     gap: 12,
   },
   activityIconWrap: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(200,16,46,0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(200,16,46,0.08)",
+    justifyContent: "center",
+    alignItems: "center",
   },
   activityInfo: { flex: 1 },
-  activityTitle: { fontSize: 13, color: '#222', fontWeight: '600' },
-  activityTime: { fontSize: 11, color: '#888', marginTop: 2 },
-  emptyText: { fontSize: 13, color: '#999', textAlign: 'center', paddingVertical: 16 },
+  activityTitle: { fontSize: 13, color: "#222", fontWeight: "600" },
+  activityTime: { fontSize: 11, color: "#888", marginTop: 2 },
+  emptyText: {
+    fontSize: 13,
+    color: "#999",
+    textAlign: "center",
+    paddingVertical: 16,
+  },
 
   // Employee Welcome
   empWelcomeCard: {
-    backgroundColor: '#1C1C1E',
+    backgroundColor: "#1C1C1E",
     borderRadius: 18,
     padding: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 16,
   },
-  empWelcomeGreet: { color: '#999', fontSize: 12, fontWeight: '600' },
-  empWelcomeName: { color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 2 },
-  empBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  empWelcomeGreet: { color: "#999", fontSize: 12, fontWeight: "600" },
+  empWelcomeName: {
+    color: "#fff",
+    fontSize: 20,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  empBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 6,
+  },
   empBadgeText: {
     backgroundColor: THEME.colors.primary,
-    color: '#fff',
+    color: "#fff",
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  empBadgeId: { color: '#bbb', fontSize: 11, fontWeight: '500' },
+  empBadgeId: { color: "#bbb", fontSize: 11, fontWeight: "500" },
   empAvatarCircle: {
     width: 50,
     height: 50,
     borderRadius: 25,
     backgroundColor: THEME.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
-  empAvatarText: { color: '#fff', fontSize: 22, fontWeight: 'bold' },
+  empAvatarText: { color: "#fff", fontSize: 22, fontWeight: "bold" },
 
   // Attendance Widget
   attWidget: { gap: 10 },
-  attHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  attWidgetTitle: { fontSize: 15, fontWeight: '700', color: '#111' },
-  attWidgetDate: { fontSize: 12, color: '#666', marginTop: 2 },
-  attStatusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  attBadgePresent: { backgroundColor: 'rgba(46,204,113,0.15)' },
-  attBadgePending: { backgroundColor: 'rgba(230,126,34,0.15)' },
-  attStatusText: { fontSize: 11, fontWeight: '700' },
-  attStatusTextPresent: { color: '#2ECC71' },
-  attStatusTextPending: { color: '#E67E22' },
+  attHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  attWidgetTitle: { fontSize: 15, fontWeight: "700", color: "#111" },
+  attWidgetDate: { fontSize: 12, color: "#666", marginTop: 2 },
+  attStatusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  attBadgePresent: { backgroundColor: "rgba(46,204,113,0.15)" },
+  attBadgePending: { backgroundColor: "rgba(230,126,34,0.15)" },
+  attStatusText: { fontSize: 11, fontWeight: "700" },
+  attStatusTextPresent: { color: "#2ECC71" },
+  attStatusTextPending: { color: "#E67E22" },
   siteTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: "#f5f5f5",
     padding: 6,
     borderRadius: 6,
   },
-  siteTagText: { fontSize: 12, color: '#444', fontWeight: '500' },
-  attActionsRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  siteTagText: { fontSize: 12, color: "#444", fontWeight: "500" },
+  attActionsRow: { flexDirection: "row", gap: 10, marginTop: 4 },
   attBtn: {
     flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
     paddingVertical: 12,
     borderRadius: 10,
   },
   attBtnCheckin: { backgroundColor: THEME.colors.primary },
-  attBtnCheckout: { backgroundColor: '#333' },
-  attBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  attBtnCheckout: { backgroundColor: "#333" },
+  attBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
   attDetailsBtn: {
     paddingHorizontal: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: "#ddd",
   },
-  attDetailsBtnText: { fontSize: 12, color: '#444', fontWeight: '600' },
+  attDetailsBtnText: { fontSize: 12, color: "#444", fontWeight: "600" },
 
   // Employee Project Card
   countPill: {
@@ -1438,128 +1843,177 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 10,
   },
-  countPillText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  countPillText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   empProjectCard: {
-    backgroundColor: '#FAFAFA',
+    backgroundColor: "#FAFAFA",
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: "#eee",
     borderRadius: 12,
     padding: 14,
     marginBottom: 10,
   },
-  empProjTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  empProjTitle: { fontSize: 15, fontWeight: '700', color: '#111' },
-  empProjClient: { fontSize: 12, color: '#666', marginTop: 2 },
-  roleTag: { backgroundColor: '#EBF5FB', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  roleTagText: { color: '#2980B9', fontSize: 10, fontWeight: '700' },
-  locRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
-  locText: { fontSize: 12, color: '#666' },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
-  progressBarBg: { flex: 1, height: 6, backgroundColor: '#E0E0E0', borderRadius: 3, overflow: 'hidden' },
-  progressBarFill: { height: 6, backgroundColor: THEME.colors.primary, borderRadius: 3 },
-  progressVal: { fontSize: 11, fontWeight: '700', color: '#333', minWidth: 32 },
+  empProjTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  empProjTitle: { fontSize: 15, fontWeight: "700", color: "#111" },
+  empProjClient: { fontSize: 12, color: "#666", marginTop: 2 },
+  roleTag: {
+    backgroundColor: "#EBF5FB",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  roleTagText: { color: "#2980B9", fontSize: 10, fontWeight: "700" },
+  locRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 8 },
+  locText: { fontSize: 12, color: "#666" },
+  progressRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 10,
+  },
+  progressBarBg: {
+    flex: 1,
+    height: 6,
+    backgroundColor: "#E0E0E0",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  progressBarFill: {
+    height: 6,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: 3,
+  },
+  progressVal: { fontSize: 11, fontWeight: "700", color: "#333", minWidth: 32 },
 
   // Employee Task Card
   empTaskCard: {
-    backgroundColor: '#FAFAFA',
+    backgroundColor: "#FAFAFA",
     borderWidth: 1,
-    borderColor: '#eee',
+    borderColor: "#eee",
     borderRadius: 12,
     padding: 12,
     marginBottom: 10,
   },
-  empTaskHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  empTaskTitle: { fontSize: 14, fontWeight: '700', color: '#222' },
-  empTaskProj: { fontSize: 11, color: '#666', marginTop: 2 },
+  empTaskHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  empTaskTitle: { fontSize: 14, fontWeight: "700", color: "#222" },
+  empTaskProj: { fontSize: 11, color: "#666", marginTop: 2 },
   priorityBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
-  priorityHigh: { backgroundColor: 'rgba(231,76,60,0.15)' },
-  priorityMedium: { backgroundColor: 'rgba(241,196,15,0.2)' },
-  priorityText: { fontSize: 10, fontWeight: '700', color: '#333' },
+  priorityHigh: { backgroundColor: "rgba(231,76,60,0.15)" },
+  priorityMedium: { backgroundColor: "rgba(241,196,15,0.2)" },
+  priorityText: { fontSize: 10, fontWeight: "700", color: "#333" },
   empTaskFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#f0f0f0',
+    borderTopColor: "#f0f0f0",
     paddingTop: 6,
   },
-  taskStatusText: { fontSize: 12, color: '#555' },
+  taskStatusText: { fontSize: 12, color: "#555" },
   updateTaskBtn: {
     backgroundColor: THEME.colors.primary,
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 6,
   },
-  updateTaskBtnText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  updateTaskBtnText: { color: "#fff", fontSize: 11, fontWeight: "700" },
 
   // Empty state
-  emptyCard: { alignItems: 'center', paddingVertical: 24, gap: 4 },
-  emptyCardTitle: { fontSize: 14, fontWeight: '700', color: '#444' },
-  emptyCardSub: { fontSize: 12, color: '#888', textAlign: 'center' },
+  emptyCard: { alignItems: "center", paddingVertical: 24, gap: 4 },
+  emptyCardTitle: { fontSize: 14, fontWeight: "700", color: "#444" },
+  emptyCardSub: { fontSize: 12, color: "#888", textAlign: "center" },
 
   // Modal styles
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  modalTitle: { fontSize: 16, fontWeight: '700', color: '#111' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "flex-end",
+  },
+  modalContent: {
+    backgroundColor: "#fff",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  modalTitle: { fontSize: 16, fontWeight: "700", color: "#111" },
   modalBody: { gap: 10 },
-  modalTaskName: { fontSize: 15, fontWeight: '700', color: THEME.colors.primary },
-  modalTaskProject: { fontSize: 12, color: '#666', marginBottom: 6 },
-  inputLabel: { fontSize: 12, fontWeight: '600', color: '#444', marginTop: 4 },
+  modalTaskName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: THEME.colors.primary,
+  },
+  modalTaskProject: { fontSize: 12, color: "#666", marginBottom: 6 },
+  inputLabel: { fontSize: 12, fontWeight: "600", color: "#444", marginTop: 4 },
   textInput: {
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: "#ccc",
     borderRadius: 8,
     padding: 10,
     fontSize: 14,
-    backgroundColor: '#fafafa',
+    backgroundColor: "#fafafa",
   },
-  modalStatusRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  modalStatusRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
   modalStatusChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#ddd',
-    backgroundColor: '#f8f8f8',
+    borderColor: "#ddd",
+    backgroundColor: "#f8f8f8",
   },
-  modalStatusChipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
-  modalStatusChipText: { fontSize: 12, color: '#444', fontWeight: '500' },
-  modalStatusChipTextActive: { color: '#fff', fontWeight: '700' },
+  modalStatusChipActive: {
+    backgroundColor: THEME.colors.primary,
+    borderColor: THEME.colors.primary,
+  },
+  modalStatusChipText: { fontSize: 12, color: "#444", fontWeight: "500" },
+  modalStatusChipTextActive: { color: "#fff", fontWeight: "700" },
   modalSubmitBtn: {
     backgroundColor: THEME.colors.primary,
     paddingVertical: 12,
     borderRadius: 10,
-    alignItems: 'center',
+    alignItems: "center",
     marginTop: 10,
   },
-  modalSubmitBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  modalSubmitBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
 
   // Superadmin / Admin attachments
   adminAttachmentsBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: "#F8FAFC",
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: "#E2E8F0",
     marginVertical: 4,
   },
   adminAttachmentsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     marginBottom: 4,
   },
   adminAttachmentsTitle: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     color: THEME.colors.primary,
   },
   attachedDocBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 8,
     marginVertical: 6,
     padding: 10,
@@ -1568,86 +2022,86 @@ const styles = StyleSheet.create({
   },
   attachedDocBtnText: {
     fontSize: 13,
-    color: '#fff',
-    fontWeight: '700',
+    color: "#fff",
+    fontWeight: "700",
   },
   attachmentItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-    backgroundColor: '#fff',
+    backgroundColor: "#fff",
     padding: 6,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#EDF2F7',
+    borderColor: "#EDF2F7",
   },
   attachmentThumbSmall: {
     width: 32,
     height: 32,
     borderRadius: 4,
-    backgroundColor: '#eee',
+    backgroundColor: "#eee",
   },
   attachmentItemName: {
     flex: 1,
     fontSize: 11,
-    color: '#334155',
-    fontWeight: '500',
+    color: "#334155",
+    fontWeight: "500",
   },
   viewFileBtn: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 4,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: "#F1F5F9",
   },
   viewFileBtnText: {
     fontSize: 10,
     color: THEME.colors.primary,
-    fontWeight: '700',
+    fontWeight: "700",
   },
 
   // Upload Images / Camera Proof Box
   uploadSectionBox: {
     marginTop: 6,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: "#FAFAFA",
     padding: 10,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: "#E5E7EB",
   },
   uploadBtnRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 10,
     marginTop: 6,
   },
   uploadProofBtn: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
     paddingVertical: 10,
     backgroundColor: THEME.colors.primary,
     borderRadius: 8,
   },
   uploadProofBtnText: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   previewStripContainer: {
     marginTop: 10,
   },
   previewCountText: {
     fontSize: 11,
-    color: '#4B5563',
-    fontWeight: '600',
+    color: "#4B5563",
+    fontWeight: "600",
     marginBottom: 6,
   },
   previewScroll: {
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   previewThumbWrap: {
-    position: 'relative',
+    position: "relative",
     marginRight: 10,
   },
   previewThumbImg: {
@@ -1655,34 +2109,34 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: "#E5E7EB",
   },
   removeThumbBadge: {
-    position: 'absolute',
+    position: "absolute",
     top: -6,
     right: -6,
-    backgroundColor: '#fff',
+    backgroundColor: "#fff",
     borderRadius: 10,
   },
 
   // Full Screen Preview Modal
   previewFullOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.92)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0,0,0,0.92)",
+    justifyContent: "center",
+    alignItems: "center",
   },
   previewFullCloseBtn: {
-    position: 'absolute',
+    position: "absolute",
     top: 50,
     right: 20,
     zIndex: 99,
     padding: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: "rgba(255,255,255,0.2)",
     borderRadius: 20,
   },
   previewFullImage: {
-    width: '95%',
-    height: '80%',
+    width: "95%",
+    height: "80%",
   },
 });

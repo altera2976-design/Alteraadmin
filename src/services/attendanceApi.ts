@@ -32,6 +32,15 @@ export interface AttendanceRecord {
   distance?: number;
   dailyUpdate?: string;
   otHours?: number;
+  leaveType?: string;
+  isManual?: boolean;
+  attendanceSource?: 'SELF' | 'ADMIN_MANUAL' | 'SUPER_ADMIN_MANUAL';
+  sourceLabel?: string;
+  sourceChannel?: string;
+  markedByName?: string;
+  updatedByName?: string;
+  remarks?: Array<{ text: string; addedByName?: string; createdAt?: string }>;
+  editHistory?: Array<any>;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,6 +65,17 @@ export interface DailyEmployeeAttendance {
   reviewNotes: string | null;
   dailyUpdate?: string;
   otHours?: number;
+  leaveType?: string;
+  isManual?: boolean;
+  attendanceSource?: string | null;
+  sourceLabel?: string | null;
+  sourceChannel?: string | null;
+  markedByName?: string | null;
+  updatedByName?: string | null;
+  remarks?: Array<{ text: string; addedByName?: string; createdAt?: string }>;
+  editHistory?: Array<any>;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface GeofenceConfig {
@@ -93,8 +113,31 @@ export const attendanceApi = {
     return response.data;
   },
 
-  getMonthlyStats: async (month: string) => {
-    const response = await api.get(`/attendance/monthly?month=${month}`);
+  getMonthlyStats: async (month: string, userId?: string) => {
+    const qs = userId ? `month=${month}&userId=${userId}` : `month=${month}`;
+    const response = await api.get(`/attendance/monthly?${qs}`);
+    return response.data;
+  },
+
+  checkExistingAttendance: async (userId: string, date: string) => {
+    const response = await api.get(`/attendance/check-existing?userId=${userId}&date=${date}`);
+    return response.data;
+  },
+
+  markManualAttendance: async (payload: {
+    userId: string;
+    date: string;
+    status: string;
+    checkInTime?: string | null;
+    checkOutTime?: string | null;
+    totalHours?: number;
+    remarks?: string;
+    allowUpdate?: boolean;
+  }) => {
+    const response = await api.post('/attendance/manual', {
+      ...payload,
+      sourceChannel: 'MOBILE_APP',
+    });
     return response.data;
   },
 
@@ -113,7 +156,17 @@ export const attendanceApi = {
     id: string,
     payload: { verificationStatus?: string; status?: string; reviewNotes?: string }
   ) => {
-    const response = await api.patch(`/attendance/review/${id}`, payload);
+    const response = await api.patch(`/attendance/review/${id}`, {
+      ...payload,
+      sourceChannel: 'MOBILE_APP',
+    });
+    return response.data;
+  },
+
+  deleteAttendance: async (id: string, reason?: string) => {
+    const response = await api.delete(`/attendance/${id}`, {
+      data: { reason: reason || '' },
+    });
     return response.data;
   },
 
