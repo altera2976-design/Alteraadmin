@@ -7,6 +7,7 @@
 
 import { COMPANY_LOGO_DATA_URL } from "../constants/companyLogo";
 import api from "./api";
+import { renderHtmlToPdfBlob } from "./pdfHtmlRenderer";
 
 const API_HOST = api.defaults.baseURL.replace(/\/api\/?$/, "");
 
@@ -1092,6 +1093,59 @@ export function buildQuotationHtml(q) {
 
 </body>
 </html>`;
+}
+
+export function getQuotationPdfFileName(q) {
+  const client = (q?.client?.name || q?.customerName || "Client")
+    .replace(/[^a-zA-Z0-9 ]/g, "")
+    .trim()
+    .replace(/\s+/g, "_") || "Client";
+  const no = (q?.quotationNumber || q?.quotationNo || "QT").replace(/[^a-zA-Z0-9-]/g, "");
+  const rev = q?.revision ? `_Rev${q.revision}` : "";
+  return `Quotation_${no}${rev}_${client}.pdf`;
+}
+
+/**
+ * Render the exact branded buildQuotationHtml(q) document into a real A4 PDF Blob
+ */
+export async function generateQuotationPdfBlob(q) {
+  let fullQuotation = q;
+  if (q && q._id && (!Array.isArray(q.items) || q.items.length === 0) && (!Array.isArray(q.standaloneAccessories) || q.standaloneAccessories.length === 0)) {
+    try {
+      const res = await api.get(`/quotations/${q._id}`);
+      if (res.data?.success && res.data.quotation) {
+        fullQuotation = {
+          ...res.data.quotation,
+          transactions: res.data.transactions || res.data.quotation.transactions || [],
+          paymentSummary: res.data.paymentSummary || res.data.quotation.paymentSummary,
+        };
+      }
+    } catch {
+      // use existing quotation object
+    }
+  }
+
+  const fullHtml = buildQuotationHtml(fullQuotation);
+  const filename = getQuotationPdfFileName(fullQuotation);
+  const rendered = await renderHtmlToPdfBlob(fullHtml, filename, "quotation-pdf-root");
+  return { ...rendered, quotation: fullQuotation };
+}
+
+/**
+ * Automatically generate the exact Quotation PDF and upload it to Google Drive (Quotations folder)
+ */
+export async function syncQuotationPdfToDrive(q) {
+  if (!q || !q._id) return null;
+  const { blob, filename } = await generateQuotationPdfBlob(q);
+  const form = new FormData();
+  form.append("pdf", blob, filename);
+  form.append("fileName", filename);
+
+  const res = await api.post(`/quotations/${q._id}/sync-pdf`, form, {
+    timeout: 600000,
+    headers: { "Content-Type": undefined },
+  });
+  return res.data;
 }
 
 export async function printQuotation(q) {

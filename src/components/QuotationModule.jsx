@@ -7,10 +7,14 @@ import {
   buildQuotationHtml,
   formatDate,
   formatINR,
+  generateQuotationPdfBlob,
   printQuotation,
+  syncQuotationPdfToDrive,
   utf8ToBase64,
 } from "../services/quotationWebPdf";
 import LoadingSpinner from "./LoadingSpinner";
+import DriveImage from "./DriveImage";
+import { openDriveFileAuthenticated } from "../services/pdfHtmlRenderer";
 
 const MAX_QUOTATION_FILE_SIZE_MB = 100;
 const MAX_QUOTATION_FILE_SIZE = MAX_QUOTATION_FILE_SIZE_MB * 1024 * 1024;
@@ -1909,16 +1913,34 @@ export default function QuotationModule({
         };
       }
 
+      let savedQuotation = null;
       if (editingQuotationId) {
-        await api.put(
+        const res = await api.put(
           `/quotations/${editingQuotationId}`,
           finalPayload,
           config,
         );
-        setSuccess("Quotation updated successfully!");
+        savedQuotation = res.data?.quotation || null;
+        setSuccess("Quotation updated & syncing exact PDF to Google Drive...");
       } else {
-        await api.post("/quotations", finalPayload, config);
-        setSuccess("Quotation generated successfully!");
+        const res = await api.post("/quotations", finalPayload, config);
+        savedQuotation = res.data?.quotation || null;
+        setSuccess("Quotation generated & syncing exact PDF to Google Drive...");
+      }
+
+      if (savedQuotation?._id) {
+        try {
+          const driveRes = await syncQuotationPdfToDrive(savedQuotation);
+          if (driveRes?.success) {
+            setSuccess(
+              editingQuotationId
+                ? `Quotation ${savedQuotation.quotationNumber} updated & exact PDF saved to Google Drive!`
+                : `Quotation ${savedQuotation.quotationNumber} created & exact PDF saved to Google Drive!`
+            );
+          }
+        } catch (pdfSyncErr) {
+          console.warn("Auto Google Drive PDF sync warning:", pdfSyncErr);
+        }
       }
 
       setUploadProgress(0);
@@ -1973,8 +1995,14 @@ export default function QuotationModule({
     }
     setIsActionLoading(true);
     try {
-      const htmlContent = buildQuotationHtml(selectedQuotation);
-      const base64Pdf = utf8ToBase64(htmlContent);
+      let base64Pdf = "";
+      try {
+        const generated = await generateQuotationPdfBlob(selectedQuotation);
+        base64Pdf = generated.base64;
+      } catch {
+        const htmlContent = buildQuotationHtml(selectedQuotation);
+        base64Pdf = utf8ToBase64(htmlContent);
+      }
 
       await api.post(`/quotations/${selectedQuotation._id}/send`, {
         recipientEmail: emailRecipient.trim(),
@@ -4330,7 +4358,7 @@ export default function QuotationModule({
                                   }}
                                   title={nameHint}
                                 >
-                                  <img
+                                  <DriveImage
                                     src={resolveAccessoryImageSrc(imgSrc)}
                                     alt={nameHint}
                                     style={{
@@ -4587,7 +4615,7 @@ export default function QuotationModule({
                                           display: "inline-block",
                                         }}
                                       >
-                                        <img
+                                        <DriveImage
                                           src={resolveAccessoryImageSrc(
                                             imgs[0],
                                           )}
@@ -5422,6 +5450,83 @@ export default function QuotationModule({
             </div>
 
             <div style={{ margin: "16px 0" }}>
+              {/* Official Quotation PDF on Google Drive Banner */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: 8,
+                  padding: "10px 14px",
+                  marginBottom: 14,
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ fontSize: 12, color: "#166534", fontWeight: 700 }}>
+                  {selectedQuotation.pdfDriveFileId || selectedQuotation.pdfUrl
+                    ? "☁️ Official Quotation PDF synced on Google Drive"
+                    : "☁️ Sync this exact Quotation PDF to Google Drive"}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {(selectedQuotation.pdfDriveFileId || selectedQuotation.pdfUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => openDriveFileAuthenticated({
+                        url: selectedQuotation.pdfUrl,
+                        driveFileId: selectedQuotation.pdfDriveFileId,
+                        fileName: `Quotation_${selectedQuotation.quotationNumber || "PDF"}.pdf`,
+                      })}
+                      style={{
+                        padding: "5px 10px",
+                        background: "#15803d",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Open Drive PDF ↗
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isActionLoading}
+                    onClick={async () => {
+                      setIsActionLoading(true);
+                      try {
+                        const res = await syncQuotationPdfToDrive(selectedQuotation);
+                        if (res?.quotation) {
+                          setSelectedQuotation(res.quotation);
+                          fetchData();
+                          setSuccess(`Exact PDF synced to Google Drive!`);
+                        }
+                      } catch (err) {
+                        alert(err?.response?.data?.message || "Failed to sync PDF to Google Drive.");
+                      } finally {
+                        setIsActionLoading(false);
+                      }
+                    }}
+                    style={{
+                      padding: "5px 10px",
+                      background: "#ffffff",
+                      color: "#15803d",
+                      border: "1px solid #15803d",
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {isActionLoading ? "Syncing..." : selectedQuotation.pdfDriveFileId ? "🔄 Update Drive PDF" : "☁️ Save PDF to Drive"}
+                  </button>
+                </div>
+              </div>
+
               <div
                 style={{
                   display: "grid",
@@ -5676,7 +5781,7 @@ export default function QuotationModule({
                                       display: "inline-block",
                                     }}
                                   >
-                                    <img
+                                    <DriveImage
                                       src={resolveAccessoryImageSrc(imgs[0])}
                                       alt={acc.name}
                                       style={{
@@ -6966,7 +7071,7 @@ export default function QuotationModule({
                         flexShrink: 0,
                       }}
                     >
-                      <img
+                      <DriveImage
                         src={resolveAccessoryImageSrc(item.image)}
                         alt={item.name}
                         style={{

@@ -5,6 +5,17 @@
  */
 
 import { COMPANY_LOGO_DATA_URL } from '../constants/companyLogo';
+import api from './api';
+import { renderHtmlToPdfBlob } from './pdfHtmlRenderer';
+
+export function getOfferLetterPdfFileName(offer) {
+  const candidate = (offer?.candidateName || 'Candidate')
+    .replace(/[^a-zA-Z0-9 ]/g, '')
+    .trim()
+    .replace(/\s+/g, '_') || 'Candidate';
+  const num = (offer?.offerLetterNumber || 'OL-DRAFT').replace(/[^a-zA-Z0-9-]/g, '');
+  return `Offer_Letter_${num}_${candidate}.pdf`;
+}
 
 export function formatINR(val) {
   if (val === undefined || val === null || isNaN(val)) return '₹0';
@@ -437,6 +448,27 @@ export function buildOfferLetterHtml(offer) {
   </div>
 </body>
 </html>`;
+}
+
+export async function generateOfferLetterPdfBlob(offer) {
+  if (!offer) throw new Error('Offer Letter data is missing.');
+  const fullHtml = buildOfferLetterHtml(offer);
+  const filename = getOfferLetterPdfFileName(offer);
+  return renderHtmlToPdfBlob(fullHtml, filename, 'offer-letter-pdf-root');
+}
+
+export async function syncOfferLetterPdfToDrive(offer) {
+  if (!offer || !offer._id) return null;
+  const { blob, filename } = await generateOfferLetterPdfBlob(offer);
+  const form = new FormData();
+  form.append('pdf', blob, filename);
+  form.append('fileName', filename);
+
+  const res = await api.post(`/offer-letters/${offer._id}/sync-pdf`, form, {
+    timeout: 600000,
+    headers: { 'Content-Type': undefined },
+  });
+  return res.data;
 }
 
 export function printOfferLetterPdf(offer) {

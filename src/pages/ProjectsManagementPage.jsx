@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import LoadingSpinner from '../components/LoadingSpinner';
+import DriveImage from '../components/DriveImage';
 import api from '../services/api';
 
 export default function ProjectsManagementPage() {
@@ -68,6 +69,7 @@ export default function ProjectsManagementPage() {
     fileUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1200&q=80',
     clientApprovalStatus: 'Client Approved',
   });
+  const [designFile, setDesignFile] = useState(null);
 
   const [procurementForm, setProcurementForm] = useState({
     materialName: 'Action TESA HDHMR Board 18mm',
@@ -81,6 +83,7 @@ export default function ProjectsManagementPage() {
     notes: 'Completed structural framing inspection. Electrical conduits laid.',
     address: 'Site 402, Green Glen Layout, Bangalore',
   });
+  const [siteVisitFiles, setSiteVisitFiles] = useState([]);
 
   useEffect(() => {
     fetchProjects();
@@ -185,8 +188,22 @@ export default function ProjectsManagementPage() {
   const handleAddDesign = async (e) => {
     e.preventDefault();
     try {
-      await api.post(`/execution/projects/${selectedProject._id}/designs`, designForm);
-      setSuccess('Design uploaded successfully!');
+      if (designFile) {
+        const form = new FormData();
+        form.append('roomName', designForm.roomName);
+        form.append('title', designForm.title);
+        form.append('type', designForm.type);
+        form.append('clientApprovalStatus', designForm.clientApprovalStatus);
+        form.append('file', designFile);
+        await api.post(`/execution/projects/${selectedProject._id}/designs`, form, {
+          timeout: 600000,
+          headers: { 'Content-Type': undefined },
+        });
+      } else {
+        await api.post(`/execution/projects/${selectedProject._id}/designs`, designForm);
+      }
+      setSuccess('Design uploaded to Google Drive (CRM Files)!');
+      setDesignFile(null);
       setShowAddDesignModal(false);
       fetchProjectSubData();
     } catch (err) {
@@ -213,11 +230,24 @@ export default function ProjectsManagementPage() {
   const handleAddSiteVisit = async (e) => {
     e.preventDefault();
     try {
-      await api.post(`/execution/projects/${selectedProject._id}/site-visits`, {
-        ...siteVisitForm,
-        gpsLocation: { latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address },
-      });
-      setSuccess('Site visit and GPS report logged!');
+      if (siteVisitFiles.length > 0) {
+        const form = new FormData();
+        form.append('address', siteVisitForm.address);
+        form.append('notes', siteVisitForm.notes);
+        form.append('gpsLocation', JSON.stringify({ latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address }));
+        siteVisitFiles.forEach((f) => form.append('photos', f));
+        await api.post(`/execution/projects/${selectedProject._id}/site-visits`, form, {
+          timeout: 600000,
+          headers: { 'Content-Type': undefined },
+        });
+      } else {
+        await api.post(`/execution/projects/${selectedProject._id}/site-visits`, {
+          ...siteVisitForm,
+          gpsLocation: { latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address },
+        });
+      }
+      setSuccess('Site visit & photos logged to Google Drive (CRM Files)!');
+      setSiteVisitFiles([]);
       setShowAddSiteVisitModal(false);
       fetchProjectSubData();
     } catch (err) {
@@ -451,7 +481,7 @@ export default function ProjectsManagementPage() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
                     {designs.map((d) => (
                       <div key={d._id} className="card" style={{ overflow: 'hidden' }}>
-                        <img src={d.fileUrl} alt={d.title} style={{ width: '100%', height: 160, objectFit: 'cover' }} />
+                        <DriveImage src={d.fileUrl} alt={d.title} style={{ width: '100%', height: 160, objectFit: 'cover' }} />
                         <div style={{ padding: 14 }}>
                           <span style={styles.badgeRequirement}>{d.type}</span>
                           <div style={{ fontWeight: 700, fontSize: 14, marginTop: 6 }}>{d.title}</div>
@@ -863,7 +893,21 @@ export default function ProjectsManagementPage() {
                 </div>
               </div>
               <div>
-                <label style={styles.label}>Image / CAD Cloud URL</label>
+                <label style={styles.label}>Upload Design File (Image / CAD / PDF • Google Drive)</label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf,.dwg,.dxf"
+                  onChange={(e) => setDesignFile(e.target.files?.[0] || null)}
+                  style={styles.formInput}
+                />
+                {designFile && (
+                  <div style={{ fontSize: 12, color: '#15803D', marginTop: 4 }}>
+                    ✅ Selected: {designFile.name} (will upload to CRM Files)
+                  </div>
+                )}
+              </div>
+              <div>
+                <label style={styles.label}>Or External Image / Cloud URL</label>
                 <input
                   type="text"
                   value={designForm.fileUrl}
@@ -982,6 +1026,16 @@ export default function ProjectsManagementPage() {
                   onChange={(e) => setSiteVisitForm({ ...siteVisitForm, notes: e.target.value })}
                   style={styles.formInput}
                   placeholder="e.g. Masonry completed, electrical roughing inspection passed, wardrobe carcasses delivered."
+                />
+              </div>
+              <div>
+                <label style={styles.label}>Site Visit Photos (Google Drive • CRM Files)</label>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  onChange={(e) => setSiteVisitFiles(Array.from(e.target.files || []))}
+                  style={styles.formInput}
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>

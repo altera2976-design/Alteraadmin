@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import AdminLayout from "../layouts/AdminLayout";
+import DriveImage from "../components/DriveImage";
 import AttendanceDeleteConfirmModal from "../components/AttendanceDeleteConfirmModal";
 import ManualAttendanceModal, { AttendanceSourceBadge } from "../components/ManualAttendanceModal";
 import { useAuth } from "../context/AuthContext";
@@ -357,7 +358,15 @@ export default function AttendancePage() {
 
   const getSelfieUrl = (relPath) => {
     if (!relPath) return null;
-    return `${API_BASE}/${relPath}`;
+    if (
+      relPath.startsWith("http://") ||
+      relPath.startsWith("https://") ||
+      relPath.startsWith("data:") ||
+      relPath.startsWith("blob:")
+    ) {
+      return relPath;
+    }
+    return `${API_BASE}/${relPath.replace(/^\/+/, "")}`;
   };
 
   // Filtered daily list
@@ -694,7 +703,7 @@ export default function AttendancePage() {
                                   gap: 8,
                                 }}
                               >
-                                <img
+                                <DriveImage
                                   src={checkInSelfieUrl}
                                   alt="Check-in Selfie"
                                   style={styles.selfieThumb}
@@ -755,7 +764,7 @@ export default function AttendancePage() {
                                   gap: 8,
                                 }}
                               >
-                                <img
+                                <DriveImage
                                   src={checkOutSelfieUrl}
                                   alt="Check-out Selfie"
                                   style={styles.selfieThumb}
@@ -1454,7 +1463,7 @@ export default function AttendancePage() {
                   </span>
                 </div>
                 {selectedRecord.checkInSelfie ? (
-                  <img
+                  <DriveImage
                     src={getSelfieUrl(selectedRecord.checkInSelfie)}
                     alt="Check-in Selfie"
                     style={styles.selfieModalImg}
@@ -1503,7 +1512,7 @@ export default function AttendancePage() {
                   </span>
                 </div>
                 {selectedRecord.checkOutSelfie ? (
-                  <img
+                  <DriveImage
                     src={getSelfieUrl(selectedRecord.checkOutSelfie)}
                     alt="Check-out Selfie"
                     style={styles.selfieModalImg}
@@ -1683,7 +1692,7 @@ export default function AttendancePage() {
       {zoomedImage && (
         <div style={styles.zoomBackdrop} onClick={() => setZoomedImage(null)}>
           <div style={styles.zoomContent} onClick={(e) => e.stopPropagation()}>
-            <img
+            <DriveImage
               src={zoomedImage}
               alt="Enlarged Selfie"
               style={styles.zoomImg}
