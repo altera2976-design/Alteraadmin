@@ -36,8 +36,8 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
   });
 
   const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'doc', 'docx', 'xls', 'xlsx'];
-  const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
-  const MAX_FILES = 10;
+  const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
+  const MAX_FILES = 20;
 
   const formatFileSize = (bytes) => {
     if (!bytes || bytes === 0) return '0 B';
@@ -64,7 +64,7 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
         return;
       }
       if (file.size > MAX_FILE_SIZE) {
-        setFileError(`File "${file.name}" exceeds maximum allowed size of 50MB.`);
+        setFileError(`File "${file.name}" exceeds maximum allowed size of 100MB.`);
         return;
       }
       validNewFiles.push(file);

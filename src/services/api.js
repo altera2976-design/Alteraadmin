@@ -64,8 +64,10 @@ api.interceptors.request.use(
     }
 
     // CRITICAL: Let browser set Content-Type and boundary automatically for FormData
+    // and extend request timeout to 10 minutes for large (up to 100MB) uploads
     if (config.data instanceof FormData) {
       delete config.headers["Content-Type"];
+      config.timeout = Math.max(config.timeout || 0, 600000);
     }
 
     return config;

@@ -633,7 +633,7 @@ export default function App() {
                 path="/admin/bike-tracking"
                 element={
                   <AdminProtectedRoute permissionKey="tracking">
-                    <AdminBikeTrackingPage activeTab="live" />
+                    <AdminBikeTrackingPage activeTab="live" portal="admin" />
                   </AdminProtectedRoute>
                 }
               />
@@ -641,7 +641,7 @@ export default function App() {
                 path="/admin/bike-tracking/live"
                 element={
                   <AdminProtectedRoute permissionKey="tracking">
-                    <AdminBikeTrackingPage activeTab="live" />
+                    <AdminBikeTrackingPage activeTab="live" portal="admin" />
                   </AdminProtectedRoute>
                 }
               />
@@ -649,7 +649,7 @@ export default function App() {
                 path="/admin/bike-tracking/history"
                 element={
                   <AdminProtectedRoute permissionKey="tracking">
-                    <AdminBikeTrackingPage activeTab="history" />
+                    <AdminBikeTrackingPage activeTab="history" portal="admin" />
                   </AdminProtectedRoute>
                 }
               />

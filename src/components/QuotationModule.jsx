@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { io } from "socket.io-client";
 import { PREDEFINED_ACCESSORIES } from "../constants/predefinedAccessories";
@@ -12,9 +12,84 @@ import {
 } from "../services/quotationWebPdf";
 import LoadingSpinner from "./LoadingSpinner";
 
+const MAX_QUOTATION_FILE_SIZE_MB = 100;
+const MAX_QUOTATION_FILE_SIZE = MAX_QUOTATION_FILE_SIZE_MB * 1024 * 1024;
+const MAX_QUOTATION_TOTAL_UPLOAD_MB = 500;
+const MAX_QUOTATION_TOTAL_UPLOAD = MAX_QUOTATION_TOTAL_UPLOAD_MB * 1024 * 1024;
+const MAX_QUOTATION_FILES = 20;
+
+const ALLOWED_QUOTATION_ATTACHMENT_EXTS = new Set([
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+  "pdf",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "csv",
+  "txt",
+]);
+
+function formatQuotationFileSize(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${parseFloat((bytes / Math.pow(1024, idx)).toFixed(1))} ${units[idx]}`;
+}
+
+/**
+ * Compress large browser images before multipart upload while maintaining visual quality.
+ * Non-image files (PDF, DOCX, XLSX) and small images (< 300KB) pass through untouched.
+ */
+async function compressImageFile(file, maxDim = 2048, quality = 0.84) {
+  if (!file || !file.type || !file.type.startsWith("image/") || file.size < 300 * 1024) {
+    return file;
+  }
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = imgUrl;
+      });
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, width, height);
+      const outType = file.type === "image/png" ? "image/png" : "image/jpeg";
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, outType, quality));
+      if (blob && blob.size < file.size) {
+        return new File([blob], file.name, { type: outType });
+      }
+      return file;
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  } catch {
+    return file;
+  }
+}
+
 export const resolveAccessoryImageSrc = (img) => {
   if (!img) return "";
   if (
+    img.startsWith("blob:") ||
     img.startsWith("data:") ||
     img.startsWith("http://") ||
     img.startsWith("https://")
@@ -363,6 +438,13 @@ export default function QuotationModule({
   const [accFormUnit, setAccFormUnit] = useState("Pcs");
   const [accFormPrice, setAccFormPrice] = useState("");
   const [editingAccIndex, setEditingAccIndex] = useState(null);
+
+  // Large Upload & Multi-Attachment Quotation State (up to 100MB/file)
+  const pendingFileMapRef = useRef(new Map());
+  const [existingAttachments, setExistingAttachments] = useState([]);
+  const [newAttachmentFiles, setNewAttachmentFiles] = useState([]);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [attachmentError, setAttachmentError] = useState("");
 
   const filteredPredefinedAccessories = useMemo(() => {
     return catalogAccessories.filter((item) => {
@@ -825,37 +907,95 @@ export default function QuotationModule({
     }
   };
 
-  const handleAccImageUpload = (e) => {
+  const handleAccImageUpload = async (e) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     if (files.length === 0) return;
     const validFiles = files.filter((f) => {
-      if (f.size > 10 * 1024 * 1024) {
-        alert(`File ${f.name} exceeds 10MB limit.`);
+      if (f.size > MAX_QUOTATION_FILE_SIZE) {
+        alert(`File "${f.name}" exceeds maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB per file.`);
         return false;
       }
       return true;
     });
     if (validFiles.length === 0) return;
 
-    let loaded = 0;
-    const newResults = [];
-    validFiles.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        newResults.push(reader.result);
-        loaded++;
-        if (loaded === validFiles.length) {
-          setAccFormImages((prev) => {
-            const combined = [...prev, ...newResults];
-            setAccFormImage(combined[0] || "");
-            return combined;
-          });
-          setAccFormImageId("");
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const previewUrls = [];
+    for (const file of validFiles) {
+      const processedFile = await compressImageFile(file);
+      if (processedFile.size > MAX_QUOTATION_FILE_SIZE) {
+        alert(`Compressed image "${file.name}" still exceeds ${MAX_QUOTATION_FILE_SIZE_MB}MB.`);
+        continue;
+      }
+      const objectUrl = URL.createObjectURL(processedFile);
+      pendingFileMapRef.current.set(objectUrl, {
+        blob: processedFile,
+        name: file.name,
+        type: processedFile.type || file.type || "image/jpeg",
+      });
+      previewUrls.push(objectUrl);
+    }
+
+    if (previewUrls.length > 0) {
+      setAccFormImages((prev) => {
+        const combined = [...prev, ...previewUrls];
+        setAccFormImage(combined[0] || "");
+        return combined;
+      });
+      setAccFormImageId("");
+    }
+  };
+
+  const handleQuotationAttachmentSelect = async (e) => {
+    const selected = Array.from(e.target.files || []);
     e.target.value = "";
+    setAttachmentError("");
+    if (selected.length === 0) return;
+
+    if (newAttachmentFiles.length + selected.length > MAX_QUOTATION_FILES) {
+      setAttachmentError(`Maximum ${MAX_QUOTATION_FILES} attachments allowed per upload.`);
+      return;
+    }
+
+    const nextList = [...newAttachmentFiles];
+    let runningBytes = nextList.reduce((acc, f) => acc + (f.size || 0), 0);
+
+    for (const rawFile of selected) {
+      const ext = (rawFile.name.split(".").pop() || "").toLowerCase();
+      if (!ALLOWED_QUOTATION_ATTACHMENT_EXTS.has(ext)) {
+        setAttachmentError(
+          `Unsupported file type ".${ext}". Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, JPEG, PNG, WEBP.`
+        );
+        return;
+      }
+      if (rawFile.size > MAX_QUOTATION_FILE_SIZE) {
+        setAttachmentError(
+          `File "${rawFile.name}" (${formatQuotationFileSize(rawFile.size)}) exceeds the ${MAX_QUOTATION_FILE_SIZE_MB}MB limit.`
+        );
+        return;
+      }
+
+      const processed = rawFile.type?.startsWith("image/")
+        ? await compressImageFile(rawFile)
+        : rawFile;
+
+      // Prevent duplicate attachment selection (same filename + size)
+      const isDup =
+        nextList.some((f) => f.name === processed.name && f.size === processed.size) ||
+        existingAttachments.some((a) => (a.originalName || a.fileName) === processed.name && Number(a.fileSize || 0) === processed.size);
+      if (isDup) continue;
+
+      if (runningBytes + processed.size > MAX_QUOTATION_TOTAL_UPLOAD) {
+        setAttachmentError(
+          `Combined attachment size exceeds the ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB total request limit.`
+        );
+        return;
+      }
+      runningBytes += processed.size;
+      nextList.push(processed);
+    }
+
+    setNewAttachmentFiles(nextList);
   };
 
   const handleRemoveSingleAccFormImage = (indexToRemove) => {
@@ -965,18 +1105,19 @@ export default function QuotationModule({
     setShowAccGalleryModal(false);
   };
 
-  const handleCustomModalItemUpload = (e) => {
+  const handleCustomModalItemUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      alert("Image size should not exceed 10MB.");
+    if (file.size > MAX_QUOTATION_FILE_SIZE) {
+      alert(`Image size should not exceed ${MAX_QUOTATION_FILE_SIZE_MB}MB.`);
       return;
     }
+    const processed = await compressImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       setCustomModalItemImage(reader.result);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(processed);
   };
 
   const handleSaveCustomModalItem = () => {
@@ -1529,6 +1670,10 @@ export default function QuotationModule({
           : DEFAULT_MILESTONES,
       );
       setQuotationNotes(existing.notes || "");
+      setExistingAttachments(Array.isArray(existing.attachments) ? existing.attachments : []);
+      setNewAttachmentFiles([]);
+      setUploadProgress(0);
+      setAttachmentError("");
     } else {
       setEditingQuotationId(null);
       setClientName("");
@@ -1562,6 +1707,10 @@ export default function QuotationModule({
       setEditingAccIndex(null);
       setMilestones(DEFAULT_MILESTONES);
       setQuotationNotes("");
+      setExistingAttachments([]);
+      setNewAttachmentFiles([]);
+      setUploadProgress(0);
+      setAttachmentError("");
     }
     setShowCustomCategoryInput(false);
     setShowCustomSubItemInput(false);
@@ -1637,28 +1786,49 @@ export default function QuotationModule({
     }
 
     setIsActionLoading(true);
+    setUploadProgress(0);
+    setError("");
     try {
-      const MAX_SIZE = 50 * 1024 * 1024; // 50MB
+      const MAX_SIZE = MAX_QUOTATION_FILE_SIZE; // 100MB per file
       let hasFiles = false;
+      let totalUploadBytes = 0;
       const formData = new FormData();
       const updatedStandaloneAccessories = [...standaloneAccessories];
 
       for (let i = 0; i < updatedStandaloneAccessories.length; i++) {
         const acc = updatedStandaloneAccessories[i];
-        if (acc.image && acc.image.startsWith("data:image")) {
-          // Convert base64 to Blob
+        if (acc.image && acc.image.startsWith("blob:")) {
+          const pending = pendingFileMapRef.current.get(acc.image);
+          if (pending?.blob) {
+            if (pending.blob.size > MAX_SIZE) {
+              alert(
+                `The image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+              );
+              setIsActionLoading(false);
+              return;
+            }
+            hasFiles = true;
+            totalUploadBytes += pending.blob.size;
+            const ext = (pending.type || "image/jpeg").split("/")[1] || "jpg";
+            const filename = pending.name || `image_${i}.${ext}`;
+            formData.append("images", pending.blob, `idx_${i}_${filename}`);
+            updatedStandaloneAccessories[i].image = "";
+          }
+        } else if (acc.image && acc.image.startsWith("data:image")) {
+          // Legacy data URL support
           const res = await fetch(acc.image);
           const blob = await res.blob();
 
           if (blob.size > MAX_SIZE) {
             alert(
-              `The image for accessory "${acc.name}" exceeds the maximum allowed size of 50MB.`,
+              `The image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
             );
             setIsActionLoading(false);
             return;
           }
 
           hasFiles = true;
+          totalUploadBytes += blob.size;
           const ext = blob.type.split("/")[1] || "jpg";
           const filename = `image_${i}.${ext}`;
 
@@ -1667,6 +1837,26 @@ export default function QuotationModule({
           // Clear out the base64 from the payload JSON so it doesn't get sent twice
           updatedStandaloneAccessories[i].image = "";
         }
+      }
+
+      // Stream multi-file quotation attachments directly (no Base64 conversion)
+      for (const attFile of newAttachmentFiles) {
+        if (attFile.size > MAX_SIZE) {
+          alert(`Attachment "${attFile.name}" exceeds ${MAX_QUOTATION_FILE_SIZE_MB}MB per file.`);
+          setIsActionLoading(false);
+          return;
+        }
+        hasFiles = true;
+        totalUploadBytes += attFile.size;
+        formData.append("attachments", attFile, attFile.name);
+      }
+
+      if (totalUploadBytes > MAX_QUOTATION_TOTAL_UPLOAD) {
+        alert(
+          `Total upload size (${formatQuotationFileSize(totalUploadBytes)}) exceeds ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB limit.`
+        );
+        setIsActionLoading(false);
+        return;
       }
 
       const payloadObj = {
@@ -1684,6 +1874,7 @@ export default function QuotationModule({
         siteLocation: siteLocation.trim() || clientAddress.trim(),
         items: currentItems,
         standaloneAccessories: updatedStandaloneAccessories,
+        attachments: existingAttachments,
         pricing: {
           handlingFeePercent: parseFloat(handlingPercent) || 0,
           designFeePercent: parseFloat(designPercent) || 0,
@@ -1698,13 +1889,24 @@ export default function QuotationModule({
       };
 
       let finalPayload = payloadObj;
-      let config = {};
+      let config = { timeout: 600000 };
 
       if (hasFiles) {
         formData.append("data", JSON.stringify(payloadObj));
         finalPayload = formData;
-        // MUST be undefined so Axios/browser automatically sets multipart/form-data with the correct boundary!
-        config = { headers: { "Content-Type": undefined } };
+        config = {
+          timeout: 600000,
+          headers: { "Content-Type": undefined },
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              const pct = Math.min(
+                100,
+                Math.round((progressEvent.loaded * 100) / progressEvent.total),
+              );
+              setUploadProgress(pct);
+            }
+          },
+        };
       }
 
       if (editingQuotationId) {
@@ -1719,13 +1921,20 @@ export default function QuotationModule({
         setSuccess("Quotation generated successfully!");
       }
 
+      setUploadProgress(0);
+      setNewAttachmentFiles([]);
       setShowCreateModal(false);
       fetchData();
       if (subRoute !== "list") {
         navigate(basePath);
       }
     } catch (err) {
-      setError(err?.response?.data?.message || "Failed to save quotation.");
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        "Failed to save quotation.";
+      setError(msg);
+      alert(msg);
     } finally {
       setIsActionLoading(false);
     }
@@ -5046,6 +5255,104 @@ export default function QuotationModule({
                   </div>
 
                   <div style={{ marginBottom: 16 }}>
+                    <label style={styles.label}>
+                      Quotation Attachments (Drawings, Large PDFs, Docs, Images — up to {MAX_QUOTATION_FILE_SIZE_MB}MB per file)
+                    </label>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                      onChange={handleQuotationAttachmentSelect}
+                      style={{ ...styles.formInput, padding: "6px" }}
+                    />
+                    {attachmentError && (
+                      <div style={{ fontSize: 12, color: "#dc2626", marginTop: 4, fontWeight: 600 }}>
+                        ⚠️ {attachmentError}
+                      </div>
+                    )}
+                    {existingAttachments.length > 0 && (
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>
+                          Existing Saved Attachments ({existingAttachments.length}):
+                        </div>
+                        {existingAttachments.map((att, idx) => (
+                          <div
+                            key={`${att.driveFileId || att.fileUrl || att.fileName}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#f8fafc",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: 6,
+                              padding: "4px 8px",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              📎 {att.originalName || att.fileName} ({formatQuotationFileSize(att.fileSize)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExistingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              style={{ border: "none", background: "none", color: "#dc2626", cursor: "pointer", fontSize: 12, fontWeight: 700 }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {newAttachmentFiles.length > 0 && (
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#0369a1" }}>
+                          Pending Upload ({newAttachmentFiles.length} file(s)):
+                        </div>
+                        {newAttachmentFiles.map((file, idx) => (
+                          <div
+                            key={`${file.name}-${file.size}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#f0f9ff",
+                              border: "1px solid #bae6fd",
+                              borderRadius: 6,
+                              padding: "4px 8px",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              ⬆️ {file.name} ({formatQuotationFileSize(file.size)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNewAttachmentFiles((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              style={{ border: "none", background: "none", color: "#dc2626", cursor: "pointer", fontSize: 12, fontWeight: 700 }}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {isActionLoading && uploadProgress > 0 && (
+                      <div style={{ marginTop: 8 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#0f766e", marginBottom: 4 }}>
+                          Uploading files... {uploadProgress}%
+                        </div>
+                        <div style={{ width: "100%", height: 8, background: "#e2e8f0", borderRadius: 4, overflow: "hidden" }}>
+                          <div style={{ width: `${uploadProgress}%`, height: "100%", background: "#0f766e", transition: "width 0.2s ease" }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ marginBottom: 16 }}>
                     <label style={styles.label}>Internal Notes / Terms</label>
                     <textarea
                       rows={3}
@@ -5439,6 +5746,72 @@ export default function QuotationModule({
                           </div>
                         ),
                       )}
+                    </div>
+                  </div>
+                )}
+
+              {/* Quotation Attachments (PDF, Drawings, Docs, Images) */}
+              {Array.isArray(selectedQuotation.attachments) &&
+                selectedQuotation.attachments.length > 0 && (
+                  <div
+                    style={{
+                      background: "#f8fafc",
+                      padding: 12,
+                      borderRadius: 8,
+                      border: "1px solid #e2e8f0",
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: "#64748b",
+                        textTransform: "uppercase",
+                        marginBottom: 8,
+                      }}
+                    >
+                      Quotation Attachments ({selectedQuotation.attachments.length})
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {selectedQuotation.attachments.map((att, idx) => {
+                        const rawPath = att.fileUrl || att.driveUrl || "";
+                        const resolvedUrl = resolveAccessoryImageSrc(rawPath);
+                        return (
+                          <div
+                            key={`${att.driveFileId || att.fileUrl || att.fileName}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#fff",
+                              padding: "6px 10px",
+                              borderRadius: 6,
+                              border: "1px solid #e2e8f0",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              📎 <strong>{att.originalName || att.fileName}</strong>{" "}
+                              {att.fileSize ? `(${formatQuotationFileSize(att.fileSize)})` : ""}
+                            </span>
+                            {resolvedUrl && (
+                              <a
+                                href={resolvedUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{
+                                  color: "#7A131A",
+                                  fontWeight: 700,
+                                  textDecoration: "none",
+                                }}
+                              >
+                                Open / Download ↗
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

@@ -1,17 +1,33 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import AdminLayout from '../../layouts/AdminLayout';
-import api from '../../services/api';
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import AdminLayout from "../../layouts/AdminLayout";
+import api from "../../services/api";
+import AdminAppLayout from "../layouts/AdminAppLayout";
 
-export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
+export default function AdminBikeTrackingPage({
+  activeTab = "live",
+  LayoutComponent = null,
+  portal = null,
+  basePath = null,
+}) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isAdminPortal =
+    portal === "admin" || (!portal && location.pathname.startsWith("/admin"));
+  const ResolvedLayout =
+    LayoutComponent || (isAdminPortal ? AdminAppLayout : AdminLayout);
+  const resolvedBasePath =
+    basePath ||
+    (isAdminPortal ? "/admin/bike-tracking" : "/super-admin/bike-tracking");
   const [activeSessions, setActiveSessions] = useState([]);
   const [historySessions, setHistorySessions] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Filters
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedDate, setSelectedDate] = useState(
+    new Date().toISOString().split("T")[0],
+  );
+  const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
     fetchTrackingData();
@@ -20,17 +36,24 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
   const fetchTrackingData = async () => {
     setLoading(true);
     try {
-      if (activeTab === 'live') {
-        const res = await api.get('/bike-tracking/admin/active');
+      if (activeTab === "live") {
+        const res = await api.get("/bike-tracking/admin/active");
         const list = res.data?.sessions || res.data?.data || res.data || [];
         setActiveSessions(Array.isArray(list) ? list : []);
       } else {
-        const res = await api.get(`/bike-tracking/admin/history?date=${selectedDate}`);
-        const list = res.data?.history || res.data?.sessions || res.data?.data || res.data || [];
+        const res = await api.get(
+          `/bike-tracking/admin/history?date=${selectedDate}`,
+        );
+        const list =
+          res.data?.history ||
+          res.data?.sessions ||
+          res.data?.data ||
+          res.data ||
+          [];
         setHistorySessions(Array.isArray(list) ? list : []);
       }
     } catch (err) {
-      console.error('Error fetching bike tracking sessions:', err);
+      console.error("Error fetching bike tracking sessions:", err);
     } finally {
       setLoading(false);
     }
@@ -38,13 +61,17 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
 
   const totalActive = activeSessions.length;
   const totalHistoryTrips = historySessions.length;
-  const totalDistanceKm = (activeTab === 'live' ? activeSessions : historySessions)
+  const totalDistanceKm = (
+    activeTab === "live" ? activeSessions : historySessions
+  )
     .reduce((acc, s) => acc + (s.distanceKm || 0), 0)
     .toFixed(2);
 
-  const listToDisplay = (activeTab === 'live' ? activeSessions : historySessions).filter((s) => {
-    const name = s.employeeName || s.userName || s.user?.name || '';
-    const bike = s.bikeNumber || '';
+  const listToDisplay = (
+    activeTab === "live" ? activeSessions : historySessions
+  ).filter((s) => {
+    const name = s.employeeName || s.userName || s.user?.name || "";
+    const bike = s.bikeNumber || "";
     return (
       name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       bike.toLowerCase().includes(searchTerm.toLowerCase())
@@ -52,22 +79,46 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
   });
 
   return (
-    <AdminLayout title="GPS Bike & Field Agent Tracking">
+    <ResolvedLayout title="GPS Bike & Field Agent Tracking">
       {/* Navigation Tabs */}
       <div style={styles.tabHeader}>
-        <button onClick={() => navigate('/super-admin/bike-tracking/live')} style={{ ...styles.tabBtn, ...(activeTab === 'live' ? styles.tabBtnActive : {}) }}>
+        <button
+          onClick={() => navigate(`${resolvedBasePath}/live`)}
+          style={{
+            ...styles.tabBtn,
+            ...(activeTab === "live" ? styles.tabBtnActive : {}),
+          }}
+        >
           🟢 Live Agent Tracking ({totalActive})
         </button>
-        <button onClick={() => navigate('/super-admin/bike-tracking/history')} style={{ ...styles.tabBtn, ...(activeTab === 'history' ? styles.tabBtnActive : {}) }}>
+        <button
+          onClick={() => navigate(`${resolvedBasePath}/history`)}
+          style={{
+            ...styles.tabBtn,
+            ...(activeTab === "history" ? styles.tabBtnActive : {}),
+          }}
+        >
           📜 Trip & Distance History
         </button>
       </div>
 
       {/* KPI Cards */}
       <div style={styles.summaryStrip}>
-        <SummaryBox label="Active Live Trips" val={totalActive} color="#7A131A" />
-        <SummaryBox label="Completed Trips Logged" val={totalHistoryTrips} color="#7A131A" />
-        <SummaryBox label="Total Distance Travelled" val={`${totalDistanceKm} km`} color="#8B5CF6" />
+        <SummaryBox
+          label="Active Live Trips"
+          val={totalActive}
+          color="#7A131A"
+        />
+        <SummaryBox
+          label="Completed Trips Logged"
+          val={totalHistoryTrips}
+          color="#7A131A"
+        />
+        <SummaryBox
+          label="Total Distance Travelled"
+          val={`${totalDistanceKm} km`}
+          color="#8B5CF6"
+        />
       </div>
 
       {/* Controls Bar */}
@@ -80,9 +131,11 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
           style={styles.searchInput}
         />
 
-        {activeTab === 'history' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <label style={{ fontSize: 13, fontWeight: 700, color: '#334155' }}>Date:</label>
+        {activeTab === "history" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <label style={{ fontSize: 13, fontWeight: 700, color: "#334155" }}>
+              Date:
+            </label>
             <input
               type="date"
               value={selectedDate}
@@ -96,13 +149,17 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
       {/* Sessions Table */}
       <div style={styles.tableCard}>
         {loading ? (
-          <div style={{ padding: 40, textAlign: 'center', color: '#64748B' }}>Loading tracking sessions...</div>
+          <div style={{ padding: 40, textAlign: "center", color: "#64748B" }}>
+            Loading tracking sessions...
+          </div>
         ) : listToDisplay.length === 0 ? (
-          <div style={{ padding: 40, textAlign: 'center', color: '#94A3B8' }}>
-            {activeTab === 'live' ? 'No active bike tracking sessions at this moment.' : 'No completed bike trips recorded for selected date.'}
+          <div style={{ padding: 40, textAlign: "center", color: "#94A3B8" }}>
+            {activeTab === "live"
+              ? "No active bike tracking sessions at this moment."
+              : "No completed bike trips recorded for selected date."}
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <div style={{ overflowX: "auto" }}>
             <table style={styles.table}>
               <thead>
                 <tr style={styles.thRow}>
@@ -119,40 +176,87 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
               <tbody>
                 {listToDisplay.map((s, i) => (
                   <tr key={s._id || i} style={styles.tr}>
-                    <td style={{ ...styles.td, fontWeight: 700, color: '#0F172A' }}>
-                      <div>{s.employeeName || s.userName || s.user?.name || 'Field Agent'}</div>
-                      <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{s.employeeId || s.user?.employeeId || 'EMP-N/A'}</div>
+                    <td
+                      style={{
+                        ...styles.td,
+                        fontWeight: 700,
+                        color: "#0F172A",
+                      }}
+                    >
+                      <div>
+                        {s.employeeName ||
+                          s.userName ||
+                          s.user?.name ||
+                          "Field Agent"}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#64748B",
+                          fontWeight: 400,
+                        }}
+                      >
+                        {s.employeeId || s.user?.employeeId || "EMP-N/A"}
+                      </div>
                     </td>
-                    <td style={{ ...styles.td, fontWeight: 600 }}>{s.bikeNumber || 'DL-01-BK1002'}</td>
+                    <td style={{ ...styles.td, fontWeight: 600 }}>
+                      {s.bikeNumber || "DL-01-BK1002"}
+                    </td>
                     <td style={styles.td}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
                         <span>📍</span>
                         <span style={{ fontSize: 12.5 }}>
-                          {s.currentLocationName || s.startLocationName || `${s.currentLatitude || 28.45}, ${s.currentLongitude || 77.02}`}
+                          {s.currentLocationName ||
+                            s.startLocationName ||
+                            `${s.currentLatitude || 28.45}, ${s.currentLongitude || 77.02}`}
                         </span>
                       </div>
                     </td>
-                    <td style={styles.td}>{new Date(s.startTime || Date.now()).toLocaleTimeString()}</td>
-                    <td style={styles.td}>{s.stopTime ? new Date(s.stopTime).toLocaleTimeString() : 'In Progress...'}</td>
                     <td style={styles.td}>
-                      <div style={{ fontSize: 11, color: '#475569' }}>
-                        Start Meter: <strong>{s.startMeterReading || 0} km</strong>
-                        {s.stopMeterReading ? ` → Stop: ${s.stopMeterReading} km` : ''}
+                      {new Date(s.startTime || Date.now()).toLocaleTimeString()}
+                    </td>
+                    <td style={styles.td}>
+                      {s.stopTime
+                        ? new Date(s.stopTime).toLocaleTimeString()
+                        : "In Progress..."}
+                    </td>
+                    <td style={styles.td}>
+                      <div style={{ fontSize: 11, color: "#475569" }}>
+                        Start Meter:{" "}
+                        <strong>{s.startMeterReading || 0} km</strong>
+                        {s.stopMeterReading
+                          ? ` → Stop: ${s.stopMeterReading} km`
+                          : ""}
                       </div>
                     </td>
-                    <td style={{ ...styles.td, fontWeight: 800, color: '#7A131A' }}>
+                    <td
+                      style={{
+                        ...styles.td,
+                        fontWeight: 800,
+                        color: "#7A131A",
+                      }}
+                    >
                       {(s.distanceKm || 0).toFixed(2)} km
                     </td>
                     <td style={styles.td}>
-                      <span style={{
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        background: s.status === 'ACTIVE' ? '#DCFCE7' : '#F1F5F9',
-                        color: s.status === 'ACTIVE' ? '#15803D' : '#475569'
-                      }}>
-                        {s.status || 'ACTIVE'}
+                      <span
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 6,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background:
+                            s.status === "ACTIVE" ? "#DCFCE7" : "#F1F5F9",
+                          color: s.status === "ACTIVE" ? "#15803D" : "#475569",
+                        }}
+                      >
+                        {s.status || "ACTIVE"}
                       </span>
                     </td>
                   </tr>
@@ -162,31 +266,112 @@ export default function AdminBikeTrackingPage({ activeTab = 'live' }) {
           </div>
         )}
       </div>
-    </AdminLayout>
+    </ResolvedLayout>
   );
 }
 
 function SummaryBox({ label, val, color }) {
   return (
-    <div style={{ flex: 1, minWidth: 160, background: '#FFFFFF', padding: 16, borderRadius: 10, border: '1px solid #E2E8F0', borderLeft: `4px solid ${color}` }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 800, color: '#0F172A', marginTop: 2 }}>{val}</div>
+    <div
+      style={{
+        flex: 1,
+        minWidth: 160,
+        background: "#FFFFFF",
+        padding: 16,
+        borderRadius: 10,
+        border: "1px solid #E2E8F0",
+        borderLeft: `4px solid ${color}`,
+      }}
+    >
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 700,
+          color: "#64748B",
+          textTransform: "uppercase",
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontSize: 22,
+          fontWeight: 800,
+          color: "#0F172A",
+          marginTop: 2,
+        }}
+      >
+        {val}
+      </div>
     </div>
   );
 }
 
 const styles = {
-  tabHeader: { display: 'flex', gap: 8, marginBottom: 20 },
-  tabBtn: { padding: '10px 18px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#475569', fontWeight: 600, fontSize: 13, cursor: 'pointer' },
-  tabBtnActive: { background: '#7A131A', color: '#FFFFFF', borderColor: '#7A131A' },
-  summaryStrip: { display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 20 },
-  controlsBar: { display: 'flex', justifyContent: 'space-between', gap: 14, marginBottom: 20, flexWrap: 'wrap' },
-  searchInput: { padding: '9px 14px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, minWidth: 260, outline: 'none' },
-  dateInput: { padding: '8px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, outline: 'none' },
-  tableCard: { background: '#FFFFFF', borderRadius: 12, border: '1px solid #E2E8F0', overflow: 'hidden' },
-  table: { width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 },
-  thRow: { background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' },
-  th: { padding: '12px 14px', fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase' },
-  tr: { borderBottom: '1px solid #F1F5F9' },
-  td: { padding: '14px', color: '#334155' },
+  tabHeader: { display: "flex", gap: 8, marginBottom: 20 },
+  tabBtn: {
+    padding: "10px 18px",
+    borderRadius: 8,
+    border: "1px solid #CBD5E1",
+    background: "#FFFFFF",
+    color: "#475569",
+    fontWeight: 600,
+    fontSize: 13,
+    cursor: "pointer",
+  },
+  tabBtnActive: {
+    background: "#7A131A",
+    color: "#FFFFFF",
+    borderColor: "#7A131A",
+  },
+  summaryStrip: {
+    display: "flex",
+    gap: 14,
+    flexWrap: "wrap",
+    marginBottom: 20,
+  },
+  controlsBar: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: 14,
+    marginBottom: 20,
+    flexWrap: "wrap",
+  },
+  searchInput: {
+    padding: "9px 14px",
+    borderRadius: 8,
+    border: "1px solid #CBD5E1",
+    fontSize: 13,
+    minWidth: 260,
+    outline: "none",
+  },
+  dateInput: {
+    padding: "8px 12px",
+    borderRadius: 8,
+    border: "1px solid #CBD5E1",
+    fontSize: 13,
+    outline: "none",
+  },
+  tableCard: {
+    background: "#FFFFFF",
+    borderRadius: 12,
+    border: "1px solid #E2E8F0",
+    overflow: "hidden",
+  },
+  table: {
+    width: "100%",
+    borderCollapse: "collapse",
+    textAlign: "left",
+    fontSize: 13,
+  },
+  thRow: { background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" },
+  th: {
+    padding: "12px 14px",
+    fontSize: 11,
+    fontWeight: 700,
+    color: "#64748B",
+    textTransform: "uppercase",
+  },
+  tr: { borderBottom: "1px solid #F1F5F9" },
+  td: { padding: "14px", color: "#334155" },
 };
