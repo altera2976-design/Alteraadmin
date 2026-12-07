@@ -71,17 +71,21 @@ export default function ProjectDetailScreen() {
   const [taskDueDate, setTaskDueDate] = useState('');
 
   const [photoUrl, setPhotoUrl] = useState('');
+  const [photoAsset, setPhotoAsset] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
   const [photoDesc, setPhotoDesc] = useState('');
   const [photoCategory, setPhotoCategory] = useState('Progress');
 
   const [fileName, setFileName] = useState('');
   const [fileUrl, setFileUrl] = useState('');
+  const [fileAsset, setFileAsset] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
   const [fileCategory, setFileCategory] = useState<any>('Design');
 
   const [issueTitle, setIssueTitle] = useState('');
   const [issueDesc, setIssueDesc] = useState('');
   const [issuePriority, setIssuePriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>('High');
   const [issuePhoto, setIssuePhoto] = useState('');
+  const [issuePhotoAsset, setIssuePhotoAsset] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
+  const [authToken, setAuthToken] = useState<string>('');
 
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [selectedRole, setSelectedRole] = useState('Site Engineer');
@@ -96,6 +100,8 @@ export default function ProjectDetailScreen() {
   const loadProjectData = useCallback(async () => {
     if (!id) return;
     try {
+      const tokenVal = await SecureStore.getItemAsync(STORAGE_KEYS.TOKEN);
+      if (tokenVal) setAuthToken(tokenVal);
       const [projRes, tasksRes, photosRes, issuesRes, timelineRes] = await Promise.all([
         projectApi.getProject(id),
         projectApi.getTasks({ projectId: id }),
@@ -358,24 +364,71 @@ export default function ProjectDetailScreen() {
     }
   };
 
+  const buildImageSource = (rawUrl?: string) => {
+    const resolved = getFullAttachmentUrl(rawUrl);
+    if (!resolved) return { uri: '' };
+    if (resolved.includes('/api/files/drive/') && authToken) {
+      return { uri: resolved, headers: { Authorization: `Bearer ${authToken}` } };
+    }
+    return { uri: resolved };
+  };
+
+  const pickSingleImageAsset = async (useCamera: boolean) => {
+    try {
+      const perm = useCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Required', 'Please grant permission to select an image.');
+        return null;
+      }
+      const res = useCamera
+        ? await ImagePicker.launchCameraAsync({ quality: 0.75, allowsEditing: false })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.75 });
+      if (!res.canceled && res.assets?.[0]) {
+        const asset = res.assets[0];
+        const uri = asset.uri;
+        const name = asset.fileName || uri.split('/').pop() || `crm_${Date.now()}.jpg`;
+        const mimeType = asset.mimeType || (name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+        return { uri, name, mimeType };
+      }
+    } catch {
+      Alert.alert('Error', 'Unable to capture/select image.');
+    }
+    return null;
+  };
+
   // Upload Progress Photo
   const handleUploadPhoto = async () => {
-    if (!photoUrl.trim()) {
-      Alert.alert('Validation', 'Please provide a photo URL or image path.');
+    if (!photoAsset && !photoUrl.trim()) {
+      Alert.alert('Validation', 'Please pick a site photo or provide a photo URL.');
       return;
     }
     try {
       setSubmitting(true);
-      await projectApi.uploadProgressPhoto(id!, {
-        photoUrl: photoUrl.trim(),
-        description: photoDesc.trim(),
-        category: photoCategory,
-      });
+      if (photoAsset) {
+        const form = new FormData();
+        form.append('photo', {
+          uri: photoAsset.uri,
+          name: photoAsset.name,
+          type: photoAsset.mimeType,
+        } as any);
+        form.append('description', photoDesc.trim());
+        form.append('category', photoCategory);
+        await projectApi.uploadProgressPhoto(id!, form);
+      } else {
+        await projectApi.uploadProgressPhoto(id!, {
+          photoUrl: photoUrl.trim(),
+          description: photoDesc.trim(),
+          category: photoCategory,
+        });
+      }
       setPhotoModalVisible(false);
       setPhotoUrl('');
+      setPhotoAsset(null);
       setPhotoDesc('');
       loadProjectData();
-      Alert.alert('Success', 'Site photo uploaded successfully!');
+      Alert.alert('Success', 'Site photo uploaded to Google Drive (CRM Files)!');
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || 'Failed to upload photo.');
     } finally {
@@ -385,22 +438,35 @@ export default function ProjectDetailScreen() {
 
   // Upload Project File
   const handleUploadFile = async () => {
-    if (!fileName.trim() || !fileUrl.trim()) {
-      Alert.alert('Validation', 'Please enter document name and URL.');
+    if (!fileAsset && (!fileName.trim() || !fileUrl.trim())) {
+      Alert.alert('Validation', 'Please pick a file or enter document name and URL.');
       return;
     }
     try {
       setSubmitting(true);
-      await projectApi.uploadProjectFile(id!, {
-        name: fileName.trim(),
-        url: fileUrl.trim(),
-        category: fileCategory,
-      });
+      if (fileAsset) {
+        const form = new FormData();
+        form.append('file', {
+          uri: fileAsset.uri,
+          name: fileAsset.name,
+          type: fileAsset.mimeType,
+        } as any);
+        form.append('name', fileName.trim() || fileAsset.name);
+        form.append('category', fileCategory);
+        await projectApi.uploadProjectFile(id!, form);
+      } else {
+        await projectApi.uploadProjectFile(id!, {
+          name: fileName.trim(),
+          url: fileUrl.trim(),
+          category: fileCategory,
+        });
+      }
       setFileModalVisible(false);
       setFileName('');
       setFileUrl('');
+      setFileAsset(null);
       loadProjectData();
-      Alert.alert('Success', 'Document uploaded successfully!');
+      Alert.alert('Success', 'Document uploaded to Google Drive (CRM Files)!');
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || 'Failed to upload document.');
     } finally {
@@ -416,17 +482,32 @@ export default function ProjectDetailScreen() {
     }
     try {
       setSubmitting(true);
-      await projectApi.reportIssue({
-        projectId: id!,
-        title: issueTitle.trim(),
-        description: issueDesc.trim(),
-        priority: issuePriority,
-        photo: issuePhoto.trim() || undefined,
-      });
+      if (issuePhotoAsset) {
+        const form = new FormData();
+        form.append('projectId', id!);
+        form.append('title', issueTitle.trim());
+        form.append('description', issueDesc.trim());
+        form.append('priority', issuePriority);
+        form.append('photo', {
+          uri: issuePhotoAsset.uri,
+          name: issuePhotoAsset.name,
+          type: issuePhotoAsset.mimeType,
+        } as any);
+        await projectApi.reportIssue(form);
+      } else {
+        await projectApi.reportIssue({
+          projectId: id!,
+          title: issueTitle.trim(),
+          description: issueDesc.trim(),
+          priority: issuePriority,
+          photo: issuePhoto.trim() || undefined,
+        });
+      }
       setIssueModalVisible(false);
       setIssueTitle('');
       setIssueDesc('');
       setIssuePhoto('');
+      setIssuePhotoAsset(null);
       loadProjectData();
       Alert.alert('Success', 'Issue reported to Admins.');
     } catch (err: any) {
@@ -903,8 +984,13 @@ export default function ProjectDetailScreen() {
             ) : (
               <View style={styles.photosGrid}>
                 {photos.map((p) => (
-                  <View key={p._id} style={styles.photoItemCard}>
-                    <Image source={{ uri: p.photoUrl }} style={styles.photoImg} />
+                  <TouchableOpacity
+                    key={p._id}
+                    style={styles.photoItemCard}
+                    onPress={() => setPreviewImageUrl(getFullAttachmentUrl(p.photoUrl))}
+                    activeOpacity={0.85}
+                  >
+                    <Image source={buildImageSource(p.photoUrl)} style={styles.photoImg} />
                     <View style={styles.photoMeta}>
                       <Text style={styles.photoDesc} numberOfLines={2}>
                         {p.description || 'Site Progress Photo'}
@@ -913,7 +999,7 @@ export default function ProjectDetailScreen() {
                         By {p.uploadedByName} • {new Date(p.capturedAt).toLocaleDateString('en-IN')}
                       </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 ))}
               </View>
             )}
@@ -939,7 +1025,12 @@ export default function ProjectDetailScreen() {
 
             {project.attachments && project.attachments.length > 0 ? (
               project.attachments.map((file) => (
-                <View key={file._id || file.url} style={styles.fileCard}>
+                <TouchableOpacity
+                  key={file._id || file.url}
+                  style={styles.fileCard}
+                  onPress={() => handleOpenAttachment(file)}
+                  activeOpacity={0.8}
+                >
                   <View style={styles.fileIconWrap}>
                     <Ionicons name="document-text" size={24} color={THEME.colors.primary} />
                   </View>
@@ -965,7 +1056,7 @@ export default function ProjectDetailScreen() {
                       <Ionicons name="trash-outline" size={20} color="#E74C3C" />
                     </TouchableOpacity>
                   ) : null}
-                </View>
+                </TouchableOpacity>
               ))
             ) : (
               <View style={styles.emptyCard}>
@@ -1244,7 +1335,7 @@ export default function ProjectDetailScreen() {
                               <View key={att._id || idx} style={styles.attachmentItemRow}>
                                 {isImg && fullUrl ? (
                                   <TouchableOpacity onPress={() => setPreviewImageUrl(fullUrl)}>
-                                    <Image source={{ uri: fullUrl }} style={styles.attachmentThumbSmall} />
+                                    <Image source={buildImageSource(fullUrl)} style={styles.attachmentThumbSmall} />
                                   </TouchableOpacity>
                                 ) : (
                                   <Ionicons name="document-outline" size={18} color="#555" />
@@ -1373,7 +1464,7 @@ export default function ProjectDetailScreen() {
           </TouchableOpacity>
           {previewImageUrl && (
             <Image
-              source={{ uri: previewImageUrl }}
+              source={buildImageSource(previewImageUrl)}
               style={styles.previewFullImage}
               resizeMode="contain"
             />
@@ -1393,10 +1484,38 @@ export default function ProjectDetailScreen() {
             </View>
 
             <View style={styles.formContainer}>
-              <Text style={styles.inputLabel}>Photo URL / Link *</Text>
+              <View style={styles.uploadBtnRow}>
+                <TouchableOpacity
+                  style={styles.uploadProofBtn}
+                  onPress={async () => {
+                    const a = await pickSingleImageAsset(true);
+                    if (a) setPhotoAsset(a);
+                  }}
+                >
+                  <Ionicons name="camera" size={18} color="#fff" />
+                  <Text style={styles.uploadProofBtnText}>Camera</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.uploadProofBtn, { backgroundColor: '#374151' }]}
+                  onPress={async () => {
+                    const a = await pickSingleImageAsset(false);
+                    if (a) setPhotoAsset(a);
+                  }}
+                >
+                  <Ionicons name="images" size={18} color="#fff" />
+                  <Text style={styles.uploadProofBtnText}>Gallery</Text>
+                </TouchableOpacity>
+              </View>
+              {photoAsset ? (
+                <Text style={{ fontSize: 12, color: '#15803D', marginBottom: 8 }}>
+                  ✅ Selected: {photoAsset.name} (uploads to Google Drive)
+                </Text>
+              ) : null}
+
+              <Text style={styles.inputLabel}>Or Photo URL / Link</Text>
               <TextInput
                 style={styles.input}
-                placeholder="https://images.unsplash.com/... or storage link"
+                placeholder="https://..."
                 value={photoUrl}
                 onChangeText={setPhotoUrl}
               />
@@ -1432,7 +1551,26 @@ export default function ProjectDetailScreen() {
               <Text style={styles.inputLabel}>Document Name *</Text>
               <TextInput style={styles.input} placeholder="e.g. Electrical Layout Drawing Rev 2" value={fileName} onChangeText={setFileName} />
 
-              <Text style={styles.inputLabel}>Document URL *</Text>
+              <TouchableOpacity
+                style={[styles.uploadProofBtn, { backgroundColor: '#374151', marginBottom: 8 }]}
+                onPress={async () => {
+                  const a = await pickSingleImageAsset(false);
+                  if (a) {
+                    setFileAsset(a);
+                    if (!fileName.trim()) setFileName(a.name);
+                  }
+                }}
+              >
+                <Ionicons name="cloud-upload-outline" size={18} color="#fff" />
+                <Text style={styles.uploadProofBtnText}>Pick Site Drawing / Image</Text>
+              </TouchableOpacity>
+              {fileAsset ? (
+                <Text style={{ fontSize: 12, color: '#15803D', marginBottom: 8 }}>
+                  ✅ Selected: {fileAsset.name} (uploads to Google Drive)
+                </Text>
+              ) : null}
+
+              <Text style={styles.inputLabel}>Or Document URL</Text>
               <TextInput style={styles.input} placeholder="https://..." value={fileUrl} onChangeText={setFileUrl} />
 
               <Text style={styles.inputLabel}>Category</Text>
@@ -1493,7 +1631,23 @@ export default function ProjectDetailScreen() {
                 onChangeText={setIssueDesc}
               />
 
-              <Text style={styles.inputLabel}>Photo URL (Optional)</Text>
+              <TouchableOpacity
+                style={[styles.uploadProofBtn, { backgroundColor: '#374151', marginBottom: 8 }]}
+                onPress={async () => {
+                  const a = await pickSingleImageAsset(true);
+                  if (a) setIssuePhotoAsset(a);
+                }}
+              >
+                <Ionicons name="camera" size={18} color="#fff" />
+                <Text style={styles.uploadProofBtnText}>Capture Issue Photo (Drive)</Text>
+              </TouchableOpacity>
+              {issuePhotoAsset ? (
+                <Text style={{ fontSize: 12, color: '#15803D', marginBottom: 8 }}>
+                  ✅ Selected: {issuePhotoAsset.name}
+                </Text>
+              ) : null}
+
+              <Text style={styles.inputLabel}>Or Photo URL (Optional)</Text>
               <TextInput style={styles.input} placeholder="https://..." value={issuePhoto} onChangeText={setIssuePhoto} />
 
               <TouchableOpacity style={[styles.submitBtn, { backgroundColor: '#E74C3C' }]} onPress={handleReportIssue} disabled={submitting}>

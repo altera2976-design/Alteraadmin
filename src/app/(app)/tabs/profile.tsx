@@ -15,9 +15,10 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as SecureStore from 'expo-secure-store';
 import { Image } from 'react-native';
 import { useAuth } from '../../../context/AuthContext';
-import { APP_COLORS, API_URL } from '../../../constants/config';
+import { APP_COLORS, API_URL, STORAGE_KEYS } from '../../../constants/config';
 import api from '../../../services/api';
 
 function formatDate(dateStr: string | undefined): string {
@@ -47,6 +48,13 @@ export default function ProfileScreen() {
   const [email, setEmail]             = useState('');
   const [department, setDepartment]   = useState('');
   const [designation, setDesignation] = useState('');
+  const [authToken, setAuthToken]     = useState('');
+
+  useEffect(() => {
+    SecureStore.getItemAsync(STORAGE_KEYS.TOKEN)
+      .then((t) => { if (t) setAuthToken(t); })
+      .catch(() => {});
+  }, []);
 
   // Initialize form when user data loads or edit mode opens
   useEffect(() => {
@@ -217,7 +225,19 @@ export default function ProfileScreen() {
           <View style={styles.avatarCard}>
             <TouchableOpacity onPress={pickImage} style={styles.avatarCircle} activeOpacity={0.8}>
               {(user as any).avatar ? (
-                <Image source={{ uri: `${API_URL.replace('/api', '')}/${(user as any).avatar}` }} style={styles.avatarImage} />
+                <Image
+                  source={(() => {
+                    const rawAvatar = String((user as any).avatar);
+                    const host = API_URL.replace(/\/api\/?$/, '');
+                    const uri = rawAvatar.startsWith('http')
+                      ? rawAvatar
+                      : `${host}/${rawAvatar.replace(/^\/+/, '')}`;
+                    return uri.includes('/api/files/drive/') && authToken
+                      ? { uri, headers: { Authorization: `Bearer ${authToken}` } }
+                      : { uri };
+                  })()}
+                  style={styles.avatarImage}
+                />
               ) : (
                 <Text style={styles.avatarText}>{initials}</Text>
               )}

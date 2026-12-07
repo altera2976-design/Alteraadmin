@@ -393,4 +393,26 @@ export const quotationApi = {
     const res = await api.post(`/quotations/${id}/transactions`, payload);
     return res.data;
   },
+
+  /**
+   * Sync exact generated Quotation PDF to Google Drive (Quotations folder)
+   */
+  syncQuotationPdf: async (
+    id: string,
+    payload: { pdfBase64?: string; fileName?: string } | FormData,
+  ): Promise<{
+    success: boolean;
+    message: string;
+    pdfDriveFileId: string;
+    pdfUrl: string;
+    quotation: QuotationDoc;
+  }> => {
+    const isForm = typeof FormData !== "undefined" && payload instanceof FormData;
+    const res = await api.post(
+      `/quotations/${id}/sync-pdf`,
+      payload,
+      isForm ? { headers: { "Content-Type": "multipart/form-data" } } : undefined,
+    );
+    return res.data;
+  },
 };

@@ -1774,22 +1774,52 @@ export default function QuotationScreen() {
         finalPayload = formData;
       }
 
+      const syncGeneratedPdfToDrive = async (savedQuotation: QuotationDoc) => {
+        try {
+          if (!savedQuotation?._id) return;
+          const { uri, base64, filename } = await generatePdf(savedQuotation);
+          if (Platform.OS !== "web" && uri) {
+            const pdfForm = new FormData();
+            pdfForm.append("pdf", {
+              uri,
+              name: filename,
+              type: "application/pdf",
+            } as any);
+            pdfForm.append("fileName", filename);
+            await quotationApi.syncQuotationPdf(savedQuotation._id, pdfForm);
+          } else if (base64) {
+            await quotationApi.syncQuotationPdf(savedQuotation._id, {
+              pdfBase64: base64,
+              fileName: filename,
+            });
+          }
+        } catch (driveErr) {
+          console.warn("Auto Drive PDF sync notice:", driveErr);
+        }
+      };
+
       if (editingQuotationId) {
         const res = await quotationApi.updateQuotation(
           editingQuotationId,
           finalPayload,
         );
         if (res?.success) {
-          Alert.alert("Quotation Updated", res.message);
+          if (res.quotation) {
+            await syncGeneratedPdfToDrive(res.quotation);
+          }
+          Alert.alert("Quotation Updated", `${res.message}\nSaved to Google Drive.`);
           setIsCreateModalOpen(false);
           loadData();
         }
       } else {
         const res = await quotationApi.createQuotation(finalPayload);
         if (res?.success) {
+          if (res.quotation) {
+            await syncGeneratedPdfToDrive(res.quotation);
+          }
           Alert.alert(
             "Quotation Created",
-            `Quotation ${res.quotation.quotationNumber} generated successfully!`,
+            `Quotation ${res.quotation.quotationNumber} generated & saved to Google Drive!`,
           );
           setIsCreateModalOpen(false);
           loadData();

@@ -264,9 +264,14 @@ export const projectApi = {
 
   uploadProjectFile: async (
     projectId: string,
-    payload: { name: string; url: string; category?: string; size?: number }
+    payload: { name: string; url?: string; category?: string; size?: number; base64Data?: string; mimeType?: string } | FormData
   ): Promise<{ success: boolean; data: ProjectAttachment[] }> => {
-    const res = await api.post(`/projects/${projectId}/files`, payload);
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await api.post(
+      `/projects/${projectId}/files`,
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
     return res.data;
   },
 
@@ -280,9 +285,14 @@ export const projectApi = {
 
   uploadProgressPhoto: async (
     projectId: string,
-    payload: { photoUrl: string; description?: string; location?: any; category?: string; taskId?: string }
+    payload: { photoUrl?: string; photoBase64?: string; fileName?: string; description?: string; location?: any; category?: string; taskId?: string } | FormData
   ): Promise<{ success: boolean; data: ProjectPhoto }> => {
-    const res = await api.post(`/projects/${projectId}/photos`, payload);
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await api.post(
+      `/projects/${projectId}/photos`,
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
     return res.data;
   },
 
@@ -407,15 +417,25 @@ export const projectApi = {
     return res.data;
   },
 
-  reportIssue: async (payload: {
-    projectId: string;
-    taskId?: string;
-    title: string;
-    description: string;
-    priority?: string;
-    photo?: string;
-  }): Promise<{ success: boolean; data: ProjectIssue }> => {
-    const res = await api.post('/issues', payload);
+  reportIssue: async (
+    payload:
+      | {
+          projectId: string;
+          taskId?: string;
+          title: string;
+          description: string;
+          priority?: string;
+          photo?: string;
+          photoBase64?: string;
+        }
+      | FormData
+  ): Promise<{ success: boolean; data: ProjectIssue }> => {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await api.post(
+      '/issues',
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
     return res.data;
   },
 
