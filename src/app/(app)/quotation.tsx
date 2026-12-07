@@ -4,43 +4,43 @@ import * as ImagePicker from "expo-image-picker";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
-  Dimensions,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Alert,
+    Dimensions,
+    Image,
+    KeyboardAvoidingView,
+    Modal,
+    Platform,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { API_URL } from "../../constants/config";
-import { getSocket } from "../../services/socket";
+import {
+    PREDEFINED_ACCESSORIES,
+    PredefinedAccessory,
+    resolveAccessoryImageUri,
+} from "../../constants/predefinedAccessories";
 import { useAuth } from "../../context/AuthContext";
 import {
-  quotationApi,
-  QuotationDoc,
-  QuotationItemDoc,
-  QuotationMilestone,
-  QuotationStandaloneAccessory,
-  QuotationSummaryKpis,
+    quotationApi,
+    QuotationDoc,
+    QuotationItemDoc,
+    QuotationMilestone,
+    QuotationStandaloneAccessory,
+    QuotationSummaryKpis,
 } from "../../services/quotationApi";
 import {
-  downloadPdf,
-  generatePdf,
-  sharePdf,
+    downloadPdf,
+    generatePdf,
+    sharePdf,
 } from "../../services/quotationPdf";
-import {
-  PREDEFINED_ACCESSORIES,
-  PredefinedAccessory,
-  resolveAccessoryImageUri,
-} from "../../constants/predefinedAccessories";
+import { getSocket } from "../../services/socket";
 
 const { width } = Dimensions.get("window");
 
@@ -334,10 +334,10 @@ export default function QuotationScreen() {
         setSelectedQuotation((prev) =>
           prev
             ? {
-              ...prev,
-              paymentSummary: res.paymentSummary,
-              transactions: res.transactions,
-            }
+                ...prev,
+                paymentSummary: res.paymentSummary,
+                transactions: res.transactions,
+              }
             : null,
         );
 
@@ -480,11 +480,7 @@ export default function QuotationScreen() {
 
   const handleOpenGalleryModal = () => {
     const currentImgs =
-      stAccImages.length > 0
-        ? stAccImages
-        : stAccImage
-          ? [stAccImage]
-          : [];
+      stAccImages.length > 0 ? stAccImages : stAccImage ? [stAccImage] : [];
     const preselected: PredefinedAccessory[] = [];
     currentImgs.forEach((imgSrc) => {
       const foundInCatalog = catalogAccessories.find((c) => c.image === imgSrc);
@@ -728,7 +724,11 @@ export default function QuotationScreen() {
         .catch(console.warn);
     }
 
-    if (showStAccCustomAccessory && name && !stAccessoryOptions.includes(name)) {
+    if (
+      showStAccCustomAccessory &&
+      name &&
+      !stAccessoryOptions.includes(name)
+    ) {
       setStAccessoryOptions((prev) => {
         const copy = [...prev];
         copy.splice(copy.length - 1, 0, name);
@@ -1006,7 +1006,7 @@ export default function QuotationScreen() {
 
   useEffect(() => {
     setIsLoading(true);
-    
+
     const frameId = requestAnimationFrame(() => {
       loadData().finally(() => setIsLoading(false));
     });
@@ -1698,7 +1698,7 @@ export default function QuotationScreen() {
 
     setIsActionLoading(true);
     try {
-      const MAX_SIZE = 50 * 1024 * 1024; // 50MB
+      const MAX_SIZE = 100 * 1024 * 1024; // 100MB
       let hasFiles = false;
       const formData = new FormData();
       const updatedStandaloneAccessories = [...standaloneAccessories];
@@ -1717,15 +1717,14 @@ export default function QuotationScreen() {
             if (fileInfo.exists && fileInfo.size > MAX_SIZE) {
               Alert.alert(
                 "File Too Large",
-                `The image for accessory "${acc.name}" exceeds the maximum allowed size of 50MB.`,
+                `The image for accessory "${acc.name}" exceeds the maximum allowed size of 100MB.`,
               );
               setIsActionLoading(false);
               return;
             }
             if (fileInfo.exists) {
               hasFiles = true;
-              const filename =
-                acc.image!.split("/").pop() || `image_${i}.jpg`;
+              const filename = acc.image!.split("/").pop() || `image_${i}.jpg`;
               formData.append("images", {
                 uri: acc.image,
                 name: `idx_${i}_${filename}`,
@@ -2273,11 +2272,11 @@ export default function QuotationScreen() {
                           <Text style={styles.priceVal}>
                             {formatINR(
                               selectedQuotation.pricing?.accessoriesTotal ||
-                              selectedQuotation.standaloneAccessories.reduce(
-                                (s, a) =>
-                                  s + (a.total || a.quantity * a.price),
-                                0,
-                              ),
+                                selectedQuotation.standaloneAccessories.reduce(
+                                  (s, a) =>
+                                    s + (a.total || a.quantity * a.price),
+                                  0,
+                                ),
                             )}
                           </Text>
                         </View>
@@ -2376,10 +2375,10 @@ export default function QuotationScreen() {
                         style={[
                           styles.statusTag,
                           selectedQuotation.paymentSummary?.paymentStatus ===
-                            "PAID"
+                          "PAID"
                             ? styles.statusTagApproved
                             : selectedQuotation.paymentSummary
-                              ?.paymentStatus === "PARTIALLY_PAID"
+                                  ?.paymentStatus === "PARTIALLY_PAID"
                               ? styles.statusTagSent
                               : styles.statusTagRejected,
                         ]}
@@ -2388,10 +2387,10 @@ export default function QuotationScreen() {
                           style={[
                             styles.statusTagText,
                             selectedQuotation.paymentSummary?.paymentStatus ===
-                              "PAID"
+                            "PAID"
                               ? styles.statusTextApproved
                               : selectedQuotation.paymentSummary
-                                ?.paymentStatus === "PARTIALLY_PAID"
+                                    ?.paymentStatus === "PARTIALLY_PAID"
                                 ? styles.statusTextSent
                                 : styles.statusTextRejected,
                           ]}
@@ -2417,7 +2416,7 @@ export default function QuotationScreen() {
                       <Text style={styles.priceVal}>
                         {formatINR(
                           selectedQuotation.paymentSummary?.totalAmount ||
-                          selectedQuotation.pricing?.grandTotal,
+                            selectedQuotation.pricing?.grandTotal,
                         )}
                       </Text>
                     </View>
@@ -2460,7 +2459,7 @@ export default function QuotationScreen() {
                       >
                         {formatINR(
                           selectedQuotation.paymentSummary?.remainingAmount ??
-                          (selectedQuotation.pricing?.grandTotal || 0),
+                            (selectedQuotation.pricing?.grandTotal || 0),
                         )}
                       </Text>
                     </View>
@@ -2482,8 +2481,8 @@ export default function QuotationScreen() {
                         setTxnAmount(
                           String(
                             selectedQuotation.paymentSummary?.remainingAmount ||
-                            selectedQuotation.pricing?.grandTotal ||
-                            "",
+                              selectedQuotation.pricing?.grandTotal ||
+                              "",
                           ),
                         );
                         setIsAddTxnModalOpen(true);
@@ -2508,7 +2507,7 @@ export default function QuotationScreen() {
 
                     {/* Transaction History List */}
                     {selectedQuotation.transactions &&
-                      selectedQuotation.transactions.length > 0 ? (
+                    selectedQuotation.transactions.length > 0 ? (
                       <View
                         style={{
                           marginTop: 6,
@@ -3242,10 +3241,10 @@ export default function QuotationScreen() {
                             styles.roomPill,
                             isActive && styles.roomPillActive,
                             isSpecial &&
-                            !isActive && {
-                              borderColor: "#7A131A",
-                              backgroundColor: "#FFF5F5",
-                            },
+                              !isActive && {
+                                borderColor: "#7A131A",
+                                backgroundColor: "#FFF5F5",
+                              },
                           ]}
                           onPress={() => handleSelectRoom(r)}
                         >
@@ -3254,10 +3253,10 @@ export default function QuotationScreen() {
                               styles.roomPillText,
                               isActive && styles.roomPillTextActive,
                               isSpecial &&
-                              !isActive && {
-                                color: "#7A131A",
-                                fontWeight: "700",
-                              },
+                                !isActive && {
+                                  color: "#7A131A",
+                                  fontWeight: "700",
+                                },
                             ]}
                           >
                             {r}
@@ -3270,31 +3269,31 @@ export default function QuotationScreen() {
                   {(showCustomRoomInput ||
                     selectedRoom === "Custom" ||
                     selectedRoom === "+ Add More") && (
-                      <View style={styles.customRoomInputCard}>
-                        <Text style={styles.inputLabel}>
-                          Enter Custom Category Name *
-                        </Text>
-                        <View
-                          style={{ flexDirection: "row", gap: 4, marginTop: 4 }}
+                    <View style={styles.customRoomInputCard}>
+                      <Text style={styles.inputLabel}>
+                        Enter Custom Category Name *
+                      </Text>
+                      <View
+                        style={{ flexDirection: "row", gap: 4, marginTop: 4 }}
+                      >
+                        <TextInput
+                          style={[styles.textInput, { flex: 1 }]}
+                          placeholder="Enter Custom Category Name"
+                          placeholderTextColor="#94A3B8"
+                          value={customRoomName}
+                          onChangeText={setCustomRoomName}
+                          autoFocus
+                        />
+                        <TouchableOpacity
+                          style={styles.addCustomBtn}
+                          onPress={handleConfirmCustomRoom}
                         >
-                          <TextInput
-                            style={[styles.textInput, { flex: 1 }]}
-                            placeholder="Enter Custom Category Name"
-                            placeholderTextColor="#94A3B8"
-                            value={customRoomName}
-                            onChangeText={setCustomRoomName}
-                            autoFocus
-                          />
-                          <TouchableOpacity
-                            style={styles.addCustomBtn}
-                            onPress={handleConfirmCustomRoom}
-                          >
-                            <Ionicons name="add" size={16} color="#ffffff" />
-                            <Text style={styles.addCustomBtnText}>Add</Text>
-                          </TouchableOpacity>
-                        </View>
+                          <Ionicons name="add" size={16} color="#ffffff" />
+                          <Text style={styles.addCustomBtnText}>Add</Text>
+                        </TouchableOpacity>
                       </View>
-                    )}
+                    </View>
+                  )}
 
                   {/* Sub-Item Pills Selection */}
                   <View
@@ -3336,10 +3335,10 @@ export default function QuotationScreen() {
                               styles.roomPill,
                               isActive && styles.roomPillActive,
                               isAddMore &&
-                              !isActive && {
-                                borderColor: "#7A131A",
-                                backgroundColor: "#FFF5F5",
-                              },
+                                !isActive && {
+                                  borderColor: "#7A131A",
+                                  backgroundColor: "#FFF5F5",
+                                },
                             ]}
                             onPress={() => handleSelectSubItem(sub)}
                           >
@@ -3348,10 +3347,10 @@ export default function QuotationScreen() {
                                 styles.roomPillText,
                                 isActive && styles.roomPillTextActive,
                                 isAddMore &&
-                                !isActive && {
-                                  color: "#7A131A",
-                                  fontWeight: "700",
-                                },
+                                  !isActive && {
+                                    color: "#7A131A",
+                                    fontWeight: "700",
+                                  },
                               ]}
                             >
                               {sub}
@@ -3438,10 +3437,10 @@ export default function QuotationScreen() {
                               styles.roomPill,
                               isActive && styles.roomPillActive,
                               isAddMore &&
-                              !isActive && {
-                                borderColor: "#7A131A",
-                                backgroundColor: "#FFF5F5",
-                              },
+                                !isActive && {
+                                  borderColor: "#7A131A",
+                                  backgroundColor: "#FFF5F5",
+                                },
                             ]}
                             onPress={() => handleSelectDescription(desc)}
                           >
@@ -3450,10 +3449,10 @@ export default function QuotationScreen() {
                                 styles.roomPillText,
                                 isActive && styles.roomPillTextActive,
                                 isAddMore &&
-                                !isActive && {
-                                  color: "#7A131A",
-                                  fontWeight: "700",
-                                },
+                                  !isActive && {
+                                    color: "#7A131A",
+                                    fontWeight: "700",
+                                  },
                               ]}
                             >
                               {desc}
@@ -3509,10 +3508,10 @@ export default function QuotationScreen() {
                               styles.roomPill,
                               isActive && styles.roomPillActive,
                               isAddMore &&
-                              !isActive && {
-                                borderColor: "#7A131A",
-                                backgroundColor: "#FFF5F5",
-                              },
+                                !isActive && {
+                                  borderColor: "#7A131A",
+                                  backgroundColor: "#FFF5F5",
+                                },
                             ]}
                             onPress={() => handleSelectUnit(u)}
                           >
@@ -3521,10 +3520,10 @@ export default function QuotationScreen() {
                                 styles.roomPillText,
                                 isActive && styles.roomPillTextActive,
                                 isAddMore &&
-                                !isActive && {
-                                  color: "#7A131A",
-                                  fontWeight: "700",
-                                },
+                                  !isActive && {
+                                    color: "#7A131A",
+                                    fontWeight: "700",
+                                  },
                               ]}
                             >
                               {u}
@@ -3610,15 +3609,15 @@ export default function QuotationScreen() {
                               ? 1
                               : 0) * (parseFloat(itemRate) || 0),
                         ) +
-                        itemAccessories.reduce(
-                          (sum, a) =>
-                            sum +
-                            (a.cost !== undefined
-                              ? Number(a.cost)
-                              : (Number(a.qty) || 1) *
-                              (Number(a.unitPrice) || 0)),
-                          0,
-                        ),
+                          itemAccessories.reduce(
+                            (sum, a) =>
+                              sum +
+                              (a.cost !== undefined
+                                ? Number(a.cost)
+                                : (Number(a.qty) || 1) *
+                                  (Number(a.unitPrice) || 0)),
+                            0,
+                          ),
                       )}
                     </Text>
 
@@ -3641,10 +3640,10 @@ export default function QuotationScreen() {
                               styles.roomPill,
                               isActive && styles.roomPillActive,
                               isAddMore &&
-                              !isActive && {
-                                borderColor: "#7A131A",
-                                backgroundColor: "#FFF5F5",
-                              },
+                                !isActive && {
+                                  borderColor: "#7A131A",
+                                  backgroundColor: "#FFF5F5",
+                                },
                             ]}
                             onPress={() => handleSelectMaterial(m)}
                           >
@@ -3653,10 +3652,10 @@ export default function QuotationScreen() {
                                 styles.roomPillText,
                                 isActive && styles.roomPillTextActive,
                                 isAddMore &&
-                                !isActive && {
-                                  color: "#7A131A",
-                                  fontWeight: "700",
-                                },
+                                  !isActive && {
+                                    color: "#7A131A",
+                                    fontWeight: "700",
+                                  },
                               ]}
                             >
                               {m}
@@ -3719,10 +3718,10 @@ export default function QuotationScreen() {
                               styles.roomPill,
                               isActive && styles.roomPillActive,
                               isAddMore &&
-                              !isActive && {
-                                borderColor: "#7A131A",
-                                backgroundColor: "#FFF5F5",
-                              },
+                                !isActive && {
+                                  borderColor: "#7A131A",
+                                  backgroundColor: "#FFF5F5",
+                                },
                             ]}
                             onPress={() => handleSelectHardware(h)}
                           >
@@ -3731,10 +3730,10 @@ export default function QuotationScreen() {
                                 styles.roomPillText,
                                 isActive && styles.roomPillTextActive,
                                 isAddMore &&
-                                !isActive && {
-                                  color: "#7A131A",
-                                  fontWeight: "700",
-                                },
+                                  !isActive && {
+                                    color: "#7A131A",
+                                    fontWeight: "700",
+                                  },
                               ]}
                             >
                               {h}
@@ -3892,22 +3891,22 @@ export default function QuotationScreen() {
                                 Math.round(
                                   (it.quantity || 1) * (it.rate || 0),
                                 ) +
-                                (it.accessories || []).reduce((sum, a) => {
-                                  if (
-                                    a.name &&
-                                    it.name &&
-                                    a.name.trim().toLowerCase() ===
-                                    it.name.trim().toLowerCase()
-                                  )
-                                    return sum;
-                                  return (
-                                    sum +
-                                    (a.cost !== undefined
-                                      ? Number(a.cost)
-                                      : (Number(a.qty) || 1) *
-                                      (Number(a.unitPrice) || 0))
-                                  );
-                                }, 0),
+                                  (it.accessories || []).reduce((sum, a) => {
+                                    if (
+                                      a.name &&
+                                      it.name &&
+                                      a.name.trim().toLowerCase() ===
+                                        it.name.trim().toLowerCase()
+                                    )
+                                      return sum;
+                                    return (
+                                      sum +
+                                      (a.cost !== undefined
+                                        ? Number(a.cost)
+                                        : (Number(a.qty) || 1) *
+                                          (Number(a.unitPrice) || 0))
+                                    );
+                                  }, 0),
                               )}
                             </Text>
                             <TouchableOpacity
@@ -4119,7 +4118,9 @@ export default function QuotationScreen() {
                           onPress={() => handleConfirmCustomStAccAccessory()}
                         >
                           <Ionicons name="add" size={16} color="#ffffff" />
-                          <Text style={styles.addCustomBtnText}>Add Option</Text>
+                          <Text style={styles.addCustomBtnText}>
+                            Add Option
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     )}
@@ -4203,7 +4204,9 @@ export default function QuotationScreen() {
                           onPress={() => handleConfirmCustomStAccHardware()}
                         >
                           <Ionicons name="add" size={16} color="#ffffff" />
-                          <Text style={styles.addCustomBtnText}>Add Option</Text>
+                          <Text style={styles.addCustomBtnText}>
+                            Add Option
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     )}
@@ -4577,8 +4580,8 @@ export default function QuotationScreen() {
                         marginBottom: 20,
                       }}
                     >
-                      No standalone accessories added yet. Add accessories
-                      above to include them in the quotation.
+                      No standalone accessories added yet. Add accessories above
+                      to include them in the quotation.
                     </Text>
                   ) : (
                     standaloneAccessories.map((acc, index) => {
@@ -4705,9 +4708,7 @@ export default function QuotationScreen() {
                                 { fontSize: 13, color: "#0F172A" },
                               ]}
                             >
-                              {formatINR(
-                                acc.total || acc.quantity * acc.price,
-                              )}
+                              {formatINR(acc.total || acc.quantity * acc.price)}
                             </Text>
                             <View
                               style={{
@@ -4879,9 +4880,7 @@ export default function QuotationScreen() {
                     </Text>
                   </View>
 
-                  <View
-                    style={{ flexDirection: "row", gap: 4, marginTop: 12 }}
-                  >
+                  <View style={{ flexDirection: "row", gap: 4, marginTop: 12 }}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.inputLabel}>Discount Type</Text>
                       <View
@@ -4891,7 +4890,7 @@ export default function QuotationScreen() {
                           style={[
                             styles.smallPill,
                             discountType === "PERCENT" &&
-                            styles.smallPillActive,
+                              styles.smallPillActive,
                           ]}
                           onPress={() => setDiscountType("PERCENT")}
                         >
@@ -4899,7 +4898,7 @@ export default function QuotationScreen() {
                             style={[
                               styles.smallPillText,
                               discountType === "PERCENT" &&
-                              styles.smallPillTextActive,
+                                styles.smallPillTextActive,
                             ]}
                           >
                             %
@@ -4916,7 +4915,7 @@ export default function QuotationScreen() {
                             style={[
                               styles.smallPillText,
                               discountType === "FIXED" &&
-                              styles.smallPillTextActive,
+                                styles.smallPillTextActive,
                             ]}
                           >
                             ₹ Fixed
@@ -4961,7 +4960,7 @@ export default function QuotationScreen() {
                         style={[
                           styles.roomPillText,
                           gstType === "AS_PER_ACTUAL" &&
-                          styles.roomPillTextActive,
+                            styles.roomPillTextActive,
                         ]}
                       >
                         18%
@@ -4972,8 +4971,8 @@ export default function QuotationScreen() {
                       style={[
                         styles.roomPill,
                         gstType !== "AS_PER_ACTUAL" &&
-                        parseFloat(gstPercent) === 18 &&
-                        styles.roomPillActive,
+                          parseFloat(gstPercent) === 18 &&
+                          styles.roomPillActive,
                       ]}
                       onPress={() => {
                         setGstPercent("18");
@@ -4984,8 +4983,8 @@ export default function QuotationScreen() {
                         style={[
                           styles.roomPillText,
                           gstType !== "AS_PER_ACTUAL" &&
-                          parseFloat(gstPercent) === 18 &&
-                          styles.roomPillTextActive,
+                            parseFloat(gstPercent) === 18 &&
+                            styles.roomPillTextActive,
                         ]}
                       >
                         GST 18% (Calculated in total)
@@ -4998,8 +4997,8 @@ export default function QuotationScreen() {
                         style={[
                           styles.roomPill,
                           gstType !== "AS_PER_ACTUAL" &&
-                          parseFloat(gstPercent) === rate &&
-                          styles.roomPillActive,
+                            parseFloat(gstPercent) === rate &&
+                            styles.roomPillActive,
                         ]}
                         onPress={() => {
                           setGstPercent(String(rate));
@@ -5011,8 +5010,8 @@ export default function QuotationScreen() {
                           style={[
                             styles.roomPillText,
                             gstType !== "AS_PER_ACTUAL" &&
-                            parseFloat(gstPercent) === rate &&
-                            styles.roomPillTextActive,
+                              parseFloat(gstPercent) === rate &&
+                              styles.roomPillTextActive,
                           ]}
                         >
                           GST {rate}%
@@ -5043,7 +5042,7 @@ export default function QuotationScreen() {
                           style={[
                             styles.smallPill,
                             gstType === "AS_PER_ACTUAL" &&
-                            styles.smallPillActive,
+                              styles.smallPillActive,
                           ]}
                           onPress={() => setGstType("AS_PER_ACTUAL")}
                         >
@@ -5051,7 +5050,7 @@ export default function QuotationScreen() {
                             style={[
                               styles.smallPillText,
                               gstType === "AS_PER_ACTUAL" &&
-                              styles.smallPillTextActive,
+                                styles.smallPillTextActive,
                             ]}
                           >
                             As Per Actuals
@@ -5069,7 +5068,7 @@ export default function QuotationScreen() {
                             style={[
                               styles.smallPillText,
                               gstType === "CGST_SGST" &&
-                              styles.smallPillTextActive,
+                                styles.smallPillTextActive,
                             ]}
                           >
                             CGST+SGST
@@ -5642,7 +5641,8 @@ export default function QuotationScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle}>Select Hardware Accessory</Text>
                 <Text style={{ fontSize: 11, color: "#64748B", marginTop: 2 }}>
-                  Select photos from catalog ({catalogAccessories.length} items) or add custom.
+                  Select photos from catalog ({catalogAccessories.length} items)
+                  or add custom.
                 </Text>
               </View>
               <TouchableOpacity
@@ -5900,11 +5900,7 @@ export default function QuotationScreen() {
                     }}
                     onPress={handlePickCustomModalItemImage}
                   >
-                    <Ionicons
-                      name="camera-outline"
-                      size={16}
-                      color="#475569"
-                    />
+                    <Ionicons name="camera-outline" size={16} color="#475569" />
                     <Text
                       style={{
                         fontSize: 11,
@@ -6029,11 +6025,7 @@ export default function QuotationScreen() {
                           justifyContent: "center",
                         }}
                       >
-                        <Ionicons
-                          name="checkmark"
-                          size={14}
-                          color="#FFFFFF"
-                        />
+                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
                       </View>
                     )}
 
@@ -6196,8 +6188,8 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
     letterSpacing: 0.3,
   },
   headerSub: {
@@ -6264,8 +6256,8 @@ const styles = StyleSheet.create({
   },
   kpiVal: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#7A131A',
+    fontWeight: "600",
+    color: "#7A131A",
     marginTop: 1,
   },
   kpiCount: {
@@ -6316,13 +6308,13 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
     marginTop: 12,
   },
   emptySub: {
     fontSize: 14,
-    color: '#6B7280',
+    color: "#6B7280",
     textAlign: "center",
     marginTop: 6,
     lineHeight: 18,
@@ -6470,12 +6462,12 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 16,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
   },
   modalSub: {
     fontSize: 13,
-    color: '#6B7280',
+    color: "#6B7280",
     marginTop: 2,
   },
   closeBtn: {
@@ -6501,15 +6493,15 @@ const styles = StyleSheet.create({
   },
   boxTitle: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#7A131A',
+    fontWeight: "600",
+    color: "#7A131A",
     textTransform: "uppercase",
     marginBottom: 8,
     letterSpacing: 0.5,
   },
   boxText: {
     fontSize: 13,
-    color: '#6B7280',
+    color: "#6B7280",
     marginBottom: 3,
     lineHeight: 16,
   },
@@ -6521,12 +6513,12 @@ const styles = StyleSheet.create({
   },
   priceLabel: {
     fontSize: 11,
-    color: '#4B5563',
+    color: "#4B5563",
   },
   priceVal: {
     fontSize: 12,
     fontWeight: "700",
-    color: '#111827',
+    color: "#111827",
   },
   grandTotalRow: {
     borderTopWidth: 1,
@@ -6536,13 +6528,13 @@ const styles = StyleSheet.create({
   },
   grandTotalLabel: {
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
   },
   grandTotalVal: {
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
   },
   wordsText: {
     fontSize: 10,
@@ -6576,7 +6568,7 @@ const styles = StyleSheet.create({
   itemCardName: {
     fontSize: 12,
     fontWeight: "700",
-    color: '#111827',
+    color: "#111827",
     marginTop: 2,
   },
   itemCardQty: {
@@ -6586,7 +6578,7 @@ const styles = StyleSheet.create({
   },
   itemCardSpecs: {
     fontSize: 13,
-    color: '#6B7280',
+    color: "#6B7280",
     marginTop: 3,
   },
   itemCardAcc: {
@@ -6690,8 +6682,8 @@ const styles = StyleSheet.create({
   },
   creatorTitle: {
     fontSize: 16,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
   },
   saveHeaderBtn: {
     backgroundColor: "#7A131A",
@@ -6741,14 +6733,14 @@ const styles = StyleSheet.create({
 
   formSectionTitle: {
     fontSize: 15,
-    fontWeight: 'bold',
-    color: '#7A131A',
+    fontWeight: "bold",
+    color: "#7A131A",
     marginBottom: 14,
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: '#4B5563',
+    color: "#4B5563",
     marginBottom: 4,
     marginTop: 8,
   },

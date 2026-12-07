@@ -49,6 +49,9 @@ api.interceptors.request.use(
     } catch (err) {
       console.log('⚠️ SecureStore access warning during request:', err);
     }
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      config.timeout = Math.max(config.timeout || 0, 600000);
+    }
     return config;
   },
   (error) => Promise.reject(error)
