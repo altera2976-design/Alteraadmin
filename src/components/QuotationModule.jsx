@@ -91,20 +91,23 @@ async function compressImageFile(file, maxDim = 2048, quality = 0.84) {
 }
 
 export const resolveAccessoryImageSrc = (img) => {
-  if (!img) return "";
+  if (!img || typeof img !== "string") return "";
+  const trimmed = img.trim();
+  if (!trimmed) return "";
   if (
-    img.startsWith("blob:") ||
-    img.startsWith("data:") ||
-    img.startsWith("http://") ||
-    img.startsWith("https://")
-  )
-    return img;
-  if (img.startsWith("/hardware-accessories/")) return img;
-  if (img.startsWith("/")) {
-    const base = (api?.defaults?.baseURL || "").replace(/\/api\/?$/, "");
-    return base ? `${base}${img}` : img;
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
   }
-  return img;
+  if (trimmed.startsWith("/hardware-accessories/") || trimmed.startsWith("hardware-accessories/")) {
+    return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  }
+  const base = (api?.defaults?.baseURL || "").replace(/\/api\/?$/, "");
+  const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return base ? `${base}${normalized}` : normalized;
 };
 
 const DEFAULT_ROOMS = [
@@ -1800,47 +1803,94 @@ export default function QuotationModule({
       const updatedStandaloneAccessories = [...standaloneAccessories];
 
       for (let i = 0; i < updatedStandaloneAccessories.length; i++) {
-        const acc = updatedStandaloneAccessories[i];
-        if (acc.image && acc.image.startsWith("blob:")) {
-          const pending = pendingFileMapRef.current.get(acc.image);
-          if (pending?.blob) {
-            if (pending.blob.size > MAX_SIZE) {
+        const acc = { ...updatedStandaloneAccessories[i] };
+        const rawImgs =
+          Array.isArray(acc.images) && acc.images.length > 0
+            ? [...acc.images]
+            : acc.image
+              ? [acc.image]
+              : [];
+
+        const resolvedImgs = [];
+        const pendingBlobsToUpload = [];
+
+        for (let j = 0; j < rawImgs.length; j++) {
+          const imgSrc = rawImgs[j];
+          if (!imgSrc || typeof imgSrc !== "string") continue;
+
+          if (imgSrc.startsWith("blob:")) {
+            const pending = pendingFileMapRef.current.get(imgSrc);
+            if (pending?.blob) {
+              if (pending.blob.size > MAX_SIZE) {
+                alert(
+                  `An image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+                );
+                setIsActionLoading(false);
+                return;
+              }
+              totalUploadBytes += pending.blob.size;
+              const ext = (pending.type || "image/jpeg").split("/")[1] || "jpg";
+              const filename = pending.name || `image_${i}_${j}.${ext}`;
+              pendingBlobsToUpload.push({
+                slotIndex: resolvedImgs.length,
+                blob: pending.blob,
+                filename,
+              });
+              resolvedImgs.push("");
+            }
+          } else if (imgSrc.startsWith("data:image")) {
+            const res = await fetch(imgSrc);
+            const blob = await res.blob();
+            if (blob.size > MAX_SIZE) {
               alert(
-                `The image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+                `An image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
               );
               setIsActionLoading(false);
               return;
             }
-            hasFiles = true;
-            totalUploadBytes += pending.blob.size;
-            const ext = (pending.type || "image/jpeg").split("/")[1] || "jpg";
-            const filename = pending.name || `image_${i}.${ext}`;
-            formData.append("images", pending.blob, `idx_${i}_${filename}`);
-            updatedStandaloneAccessories[i].image = "";
+            totalUploadBytes += blob.size;
+            const ext = (blob.type || "image/jpeg").split("/")[1] || "jpg";
+            pendingBlobsToUpload.push({
+              slotIndex: resolvedImgs.length,
+              blob,
+              filename: `image_${i}_${j}.${ext}`,
+            });
+            resolvedImgs.push("");
+          } else {
+            resolvedImgs.push(imgSrc);
           }
-        } else if (acc.image && acc.image.startsWith("data:image")) {
-          // Legacy data URL support
-          const res = await fetch(acc.image);
-          const blob = await res.blob();
+        }
 
-          if (blob.size > MAX_SIZE) {
+        if (pendingBlobsToUpload.length > 0) {
+          if (totalUploadBytes > MAX_QUOTATION_TOTAL_UPLOAD) {
             alert(
-              `The image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+              `Total upload size (${formatQuotationFileSize(totalUploadBytes)}) exceeds ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB limit.`
             );
             setIsActionLoading(false);
             return;
           }
-
-          hasFiles = true;
-          totalUploadBytes += blob.size;
-          const ext = blob.type.split("/")[1] || "jpg";
-          const filename = `image_${i}.${ext}`;
-
-          formData.append("images", blob, `idx_${i}_${filename}`);
-
-          // Clear out the base64 from the payload JSON so it doesn't get sent twice
-          updatedStandaloneAccessories[i].image = "";
+          const imgUploadForm = new FormData();
+          imgUploadForm.append("folderType", "Quotations");
+          for (const item of pendingBlobsToUpload) {
+            imgUploadForm.append("files", item.blob, item.filename);
+          }
+          const uploadRes = await api.post("/files/upload", imgUploadForm, {
+            timeout: 600000,
+            headers: { "Content-Type": undefined },
+          });
+          const uploadedList = uploadRes.data?.data || [];
+          pendingBlobsToUpload.forEach((item, idx) => {
+            const uploadedMeta = uploadedList[idx];
+            if (uploadedMeta?.fileUrl) {
+              resolvedImgs[item.slotIndex] = uploadedMeta.fileUrl;
+            }
+          });
         }
+
+        const cleanImgs = [...new Set(resolvedImgs.filter(Boolean))];
+        acc.images = cleanImgs;
+        acc.image = cleanImgs[0] || "";
+        updatedStandaloneAccessories[i] = acc;
       }
 
       // Stream multi-file quotation attachments directly (no Base64 conversion)
@@ -4611,44 +4661,28 @@ export default function QuotationModule({
                                     return (
                                       <div
                                         style={{
-                                          position: "relative",
-                                          display: "inline-block",
+                                          display: "flex",
+                                          flexWrap: "wrap",
+                                          gap: 4,
+                                          maxWidth: 180,
                                         }}
                                       >
-                                        <DriveImage
-                                          src={resolveAccessoryImageSrc(
-                                            imgs[0],
-                                          )}
-                                          alt={acc.name}
-                                          style={{
-                                            width: 40,
-                                            height: 40,
-                                            objectFit: "contain",
-                                            borderRadius: 4,
-                                            border: "1px solid #cbd5e1",
-                                            backgroundColor: "#ffffff",
-                                            display: "inline-block",
-                                          }}
-                                        />
-                                        {imgs.length > 1 && (
-                                          <span
+                                        {imgs.map((imgSrc, imgIdx) => (
+                                          <DriveImage
+                                            key={imgIdx}
+                                            src={resolveAccessoryImageSrc(imgSrc)}
+                                            alt={`${acc.name} ${imgIdx + 1}`}
                                             style={{
-                                              position: "absolute",
-                                              bottom: -2,
-                                              right: -2,
-                                              backgroundColor: "#7A131A",
-                                              color: "#ffffff",
-                                              fontSize: 9,
-                                              fontWeight: 700,
-                                              borderRadius: 8,
-                                              padding: "1px 4px",
-                                              lineHeight: 1.1,
+                                              width: 38,
+                                              height: 38,
+                                              objectFit: "contain",
+                                              borderRadius: 4,
+                                              border: "1px solid #cbd5e1",
+                                              backgroundColor: "#ffffff",
+                                              display: "inline-block",
                                             }}
-                                            title={`${imgs.length} photos selected`}
-                                          >
-                                            +{imgs.length - 1}
-                                          </span>
-                                        )}
+                                          />
+                                        ))}
                                       </div>
                                     );
                                   })()}
@@ -5777,42 +5811,28 @@ export default function QuotationModule({
                                 return (
                                   <div
                                     style={{
-                                      position: "relative",
-                                      display: "inline-block",
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: 4,
+                                      maxWidth: 200,
                                     }}
                                   >
-                                    <DriveImage
-                                      src={resolveAccessoryImageSrc(imgs[0])}
-                                      alt={acc.name}
-                                      style={{
-                                        width: 40,
-                                        height: 40,
-                                        objectFit: "contain",
-                                        borderRadius: 4,
-                                        border: "1px solid #cbd5e1",
-                                        backgroundColor: "#ffffff",
-                                        display: "inline-block",
-                                      }}
-                                    />
-                                    {imgs.length > 1 && (
-                                      <span
+                                    {imgs.map((imgSrc, imgIdx) => (
+                                      <DriveImage
+                                        key={imgIdx}
+                                        src={resolveAccessoryImageSrc(imgSrc)}
+                                        alt={`${acc.name} ${imgIdx + 1}`}
                                         style={{
-                                          position: "absolute",
-                                          bottom: -2,
-                                          right: -2,
-                                          backgroundColor: "#7A131A",
-                                          color: "#ffffff",
-                                          fontSize: 9,
-                                          fontWeight: 700,
-                                          borderRadius: 8,
-                                          padding: "1px 4px",
-                                          lineHeight: 1.1,
+                                          width: 42,
+                                          height: 42,
+                                          objectFit: "contain",
+                                          borderRadius: 4,
+                                          border: "1px solid #cbd5e1",
+                                          backgroundColor: "#ffffff",
+                                          display: "inline-block",
                                         }}
-                                        title={`${imgs.length} photos selected`}
-                                      >
-                                        +{imgs.length - 1}
-                                      </span>
-                                    )}
+                                      />
+                                    ))}
                                   </div>
                                 );
                               })()}

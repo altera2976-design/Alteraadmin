@@ -12,18 +12,19 @@ import { renderHtmlToPdfBlob } from "./pdfHtmlRenderer";
 const API_HOST = api.defaults.baseURL.replace(/\/api\/?$/, "");
 
 export function resolvePdfImageSrc(img) {
-  if (!img) return "";
-  if (img.startsWith("data:") || img.startsWith("http://") || img.startsWith("https://")) return img;
-  if (img.startsWith("/hardware-accessories/")) {
+  if (!img || typeof img !== "string") return "";
+  const trimmed = img.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("data:") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+  if (trimmed.startsWith("/hardware-accessories/") || trimmed.startsWith("hardware-accessories/")) {
+    const pathPart = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
     if (typeof window !== "undefined" && window.location && window.location.origin) {
-      return `${window.location.origin}${img}`;
+      return `${window.location.origin}${pathPart}`;
     }
-    return `${API_HOST}${img}`;
+    return `${API_HOST}${pathPart}`;
   }
-  if (img.startsWith("/")) {
-    return `${API_HOST}${img}`;
-  }
-  return img;
+  const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${API_HOST}${normalized}`;
 }
 
 export function formatINR(v) {
@@ -318,11 +319,11 @@ export function buildQuotationHtml(q) {
                 ? '<span style="color: #94A3B8; font-size: 7.5pt;">No Image</span>'
                 : allAccImages.length === 1
                 ? `<img src="${resolvePdfImageSrc(allAccImages[0])}" style="max-width: 80px; max-height: 80px; object-fit: contain; border-radius: 4px; border: 1px solid #CBD5E1;" />`
-                : `<div style="display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; max-width: 130px; margin: 0 auto;">
-                    ${allAccImages.map(img => `<img src="${resolvePdfImageSrc(img)}" style="width: 48px; height: 48px; object-fit: contain; border-radius: 3px; border: 1px solid #CBD5E1; background: #fff;" />`).join("")}
+                : `<div style="display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; max-width: 170px; margin: 0 auto;">
+                    ${allAccImages.map(img => `<img src="${resolvePdfImageSrc(img)}" style="width: 44px; height: 44px; object-fit: contain; border-radius: 3px; border: 1px solid #CBD5E1; background: #fff;" />`).join("")}
                    </div>`;
               return `
-            <tr>
+            <tr style="page-break-inside: avoid;">
               <td class="center font-bold">${idx + 1}</td>
               <td class="center">
                 ${imageCellHtml}

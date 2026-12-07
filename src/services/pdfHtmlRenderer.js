@@ -38,17 +38,59 @@ export async function renderHtmlToPdfBlob(fullHtml, filename = "document.pdf", r
   document.body.appendChild(wrapper);
 
   try {
+    const blobToDataUrl = (blob) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ""));
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
     const imgs = Array.from(wrapper.querySelectorAll("img"));
     await Promise.all(
-      imgs.map((img) => {
-        if (img.src && !img.src.startsWith("data:")) {
-          img.crossOrigin = "anonymous";
+      imgs.map(async (img) => {
+        const rawSrc = img.getAttribute("src") || img.src || "";
+        if (!rawSrc) return;
+
+        // Convert authenticated /api/files/drive/:id or remote/local URLs into inline data URLs
+        if (!rawSrc.startsWith("data:")) {
+          const driveMatch = rawSrc.match(/\/api\/files\/drive\/([a-zA-Z0-9_-]+)/);
+          if (driveMatch?.[1]) {
+            try {
+              const res = await api.get(`/files/drive/${driveMatch[1]}`, {
+                responseType: "blob",
+                timeout: 30000,
+              });
+              const dataUrl = await blobToDataUrl(res.data);
+              if (dataUrl) img.src = dataUrl;
+            } catch {
+              // Keep original src as fallback
+            }
+          } else {
+            try {
+              const resp = await fetch(rawSrc, { mode: "cors" });
+              if (resp.ok) {
+                const blob = await resp.blob();
+                const dataUrl = await blobToDataUrl(blob);
+                if (dataUrl) img.src = dataUrl;
+              }
+            } catch {
+              img.crossOrigin = "anonymous";
+            }
+          }
         }
-        if (img.complete) return Promise.resolve();
-        return new Promise((resolve) => {
-          img.onload = resolve;
-          img.onerror = resolve;
-          setTimeout(resolve, 2500);
+
+        if (img.complete && img.naturalWidth > 0) return;
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 15000);
+          img.onload = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          img.onerror = () => {
+            clearTimeout(timer);
+            resolve();
+          };
         });
       })
     );
