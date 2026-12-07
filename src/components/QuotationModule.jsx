@@ -6675,29 +6675,16 @@ export default function QuotationModule({
       {/* MODAL: PREDEFINED HARDWARE ACCESSORIES GALLERY */}
       {showAccGalleryModal && (
         <div
-          style={{
-            ...styles.modalBackdrop,
-            zIndex: 9999,
-          }}
+          className="acc-gallery-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowAccGalleryModal(false);
             }
           }}
         >
-          <div
-            style={{
-              ...styles.modalCard,
-              maxWidth: 880,
-              width: "95%",
-              maxHeight: "88vh",
-              display: "flex",
-              flexDirection: "column",
-              padding: 20,
-            }}
-          >
+          <div className="acc-gallery-modal">
             {/* Modal Header */}
-            <div style={styles.modalHeader}>
+            <div style={{ ...styles.modalHeader, flexShrink: 0 }}>
               <div>
                 <h3
                   style={{
@@ -6741,10 +6728,11 @@ export default function QuotationModule({
                 justifyContent: "space-between",
                 padding: "12px 0",
                 borderBottom: "1px solid #f1f5f9",
+                flexShrink: 0,
               }}
             >
               {/* Search input */}
-              <div style={{ flex: "1 1 240px", position: "relative" }}>
+              <div style={{ flex: "1 1 240px", minWidth: 0, position: "relative" }}>
                 <input
                   type="text"
                   placeholder="🔍 Search accessories (e.g. Lift Basket, Magic Corner...)"
@@ -6913,14 +6901,7 @@ export default function QuotationModule({
                     ✕
                   </button>
                 </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1.5fr 1fr 1fr auto",
-                    gap: 10,
-                    alignItems: "center",
-                  }}
-                >
+                <div className="acc-gallery-custom-grid">
                   <div>
                     <label
                       style={{
@@ -7024,38 +7005,19 @@ export default function QuotationModule({
 
             {/* Selected Photos Tray with Quick Delete / Remove */}
             {modalSelectedItems.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "8px 12px",
-                  backgroundColor: "#fff5f5",
-                  border: "1px solid #fecdd3",
-                  borderRadius: 8,
-                  margin: "8px 0 10px 0",
-                  overflowX: "auto",
-                }}
-              >
+              <div className="acc-gallery-selected-tray">
                 <div
                   style={{
                     fontSize: 11,
                     fontWeight: 700,
                     color: "#7A131A",
                     whiteSpace: "nowrap",
+                    flexShrink: 0,
                   }}
                 >
                   Selected Photos ({modalSelectedItems.length}):
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 6,
-                    flex: 1,
-                    overflowX: "auto",
-                    padding: "2px 0",
-                  }}
-                >
+                <div className="acc-gallery-selected-chips">
                   {modalSelectedItems.map((item, idx) => (
                     <div
                       key={item.id || idx}
@@ -7127,14 +7089,17 @@ export default function QuotationModule({
                   type="button"
                   onClick={() => setModalSelectedItems([])}
                   style={{
-                    background: "none",
-                    border: "none",
+                    background: "#ffffff",
+                    border: "1px solid #fecdd3",
+                    borderRadius: 6,
                     color: "#dc2626",
                     fontSize: 11,
                     fontWeight: 700,
                     cursor: "pointer",
                     whiteSpace: "nowrap",
-                    padding: "2px 6px",
+                    padding: "4px 10px",
+                    flexShrink: 0,
+                    marginLeft: "auto",
                   }}
                   title="Remove all photos from selection"
                 >
@@ -7144,24 +7109,14 @@ export default function QuotationModule({
             )}
 
             {/* Gallery Grid */}
-            <div
-              style={{
-                flex: 1,
-                overflowY: "auto",
-                padding: "14px 2px",
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-                gap: 12,
-                maxHeight: "55vh",
-              }}
-            >
+            <div className="acc-gallery-grid">
               {/* "+ Add More" interactive card in grid when form is closed */}
               {!showAddCustomModalItem && (
                 <div
+                  className="acc-gallery-add-card"
                   onClick={() => setShowAddCustomModalItem(true)}
                   style={{
                     border: "2px dashed #7A131A",
-                    borderRadius: 8,
                     backgroundColor: "#fffafa",
                     cursor: "pointer",
                     display: "flex",
@@ -7169,7 +7124,6 @@ export default function QuotationModule({
                     alignItems: "center",
                     justifyContent: "center",
                     padding: 16,
-                    minHeight: 180,
                     textAlign: "center",
                     transition: "all 0.15s ease",
                   }}
@@ -7231,13 +7185,13 @@ export default function QuotationModule({
                   return (
                     <div
                       key={item.id}
+                      className="acc-gallery-card"
                       onClick={() => handleToggleModalItemSelect(item)}
                       style={{
                         position: "relative",
                         border: isSelected
                           ? "2px solid #7A131A"
                           : "1px solid #e2e8f0",
-                        borderRadius: 8,
                         backgroundColor: isSelected ? "#fff5f5" : "#ffffff",
                         cursor: "pointer",
                         display: "flex",
@@ -7245,7 +7199,7 @@ export default function QuotationModule({
                         overflow: "hidden",
                         transition: "all 0.15s ease",
                         boxShadow: isSelected
-                          ? "0 4px 6px -1px rgba(122, 19, 26, 0.2)"
+                          ? "0 4px 10px -2px rgba(122, 19, 26, 0.22)"
                           : "0 1px 3px rgba(0,0,0,0.05)",
                       }}
                       onMouseEnter={(e) => {
@@ -7317,24 +7271,17 @@ export default function QuotationModule({
                       </div>
 
                       {/* Image Thumbnail Container */}
-                      <div
-                        style={{
-                          height: 110,
-                          backgroundColor: "#f8fafc",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: 8,
-                          borderBottom: "1px solid #f1f5f9",
-                        }}
-                      >
-                        <img
-                          src={item.image}
+                      <div className="acc-gallery-thumb">
+                        <DriveImage
+                          src={resolveAccessoryImageSrc(item.image)}
                           alt={item.name}
                           style={{
+                            width: "100%",
+                            height: "100%",
                             maxHeight: "100%",
                             maxWidth: "100%",
                             objectFit: "contain",
+                            display: "block",
                           }}
                           loading="lazy"
                         />
@@ -7405,23 +7352,12 @@ export default function QuotationModule({
             </div>
 
             {/* Modal Footer with Multi-Select Actions */}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 10,
-                paddingTop: 12,
-                marginTop: 8,
-                borderTop: "1px solid #e2e8f0",
-              }}
-            >
-              <div style={{ fontSize: 11, color: "#64748b" }}>
+            <div className="acc-gallery-footer">
+              <div style={{ fontSize: 11, color: "#64748b", flex: "1 1 200px" }}>
                 💡 Select multiple photos at once. Click{" "}
                 <strong>Apply Selection</strong> to attach them to your item.
               </div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <div className="acc-gallery-footer-actions">
                 {modalSelectedItems.length === 0 &&
                   (accFormImages.length > 0 || accFormImage) && (
                     <button
@@ -7490,15 +7426,16 @@ export default function QuotationModule({
                       type="button"
                       onClick={handleApplyModalSelection}
                       style={{
-                        padding: "6px 16px",
-                        fontSize: 12,
+                        padding: "8px 18px",
+                        fontSize: 12.5,
                         fontWeight: 700,
                         borderRadius: 6,
                         border: "none",
                         backgroundColor: "#7A131A",
                         color: "#ffffff",
                         cursor: "pointer",
-                        boxShadow: "0 1px 2px rgba(122, 19, 26, 0.3)",
+                        whiteSpace: "nowrap",
+                        boxShadow: "0 2px 6px rgba(122, 19, 26, 0.35)",
                       }}
                     >
                       ✓ Apply Selection ({modalSelectedItems.length} photos)

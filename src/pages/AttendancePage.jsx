@@ -132,7 +132,7 @@ export default function AttendancePage() {
     try {
       setLoading(true);
       const [statsRes, listRes] = await Promise.all([
-        api.get("/attendance/admin/stats"),
+        api.get(`/attendance/admin/stats?date=${date}`),
         api.get(`/attendance/admin/daily-list?date=${date}`),
       ]);
       if (statsRes.data.success) setStats(statsRes.data.stats);
@@ -487,6 +487,22 @@ export default function AttendancePage() {
               <div
                 style={{
                   ...styles.kpiIcon,
+                  background: "rgba(2, 132, 199, 0.2)",
+                }}
+              >
+                🌓
+              </div>
+              <div>
+                <div style={{ ...styles.kpiNum, color: "#0284C7" }}>
+                  {stats.halfDay || 0}
+                </div>
+                <div style={styles.kpiLabel}>Half Day / Leave ({stats.leave || 0})</div>
+              </div>
+            </div>
+            <div style={styles.kpiCard}>
+              <div
+                style={{
+                  ...styles.kpiIcon,
                   background: "rgba(220, 38, 38, 0.2)",
                 }}
               >
@@ -496,7 +512,7 @@ export default function AttendancePage() {
                 <div style={{ ...styles.kpiNum, color: "#F87171" }}>
                   {stats.absent}
                 </div>
-                <div style={styles.kpiLabel}>Absent / Unmarked</div>
+                <div style={styles.kpiLabel}>Absent / Not Marked ({stats.notMarked ?? 0})</div>
               </div>
             </div>
             <div style={styles.kpiCard}>

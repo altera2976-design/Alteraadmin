@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
 import AdminLayout from '../layouts/AdminLayout';
+import DriveImage from '../components/DriveImage';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import api, { SOCKET_URL } from '../services/api';
@@ -25,6 +26,9 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [fileError, setFileError] = useState('');
   const [viewingTaskFiles, setViewingTaskFiles] = useState(null);
+  const [openingAttKey, setOpeningAttKey] = useState('');
+  const [attViewError, setAttViewError] = useState('');
+  const [previewAtt, setPreviewAtt] = useState(null);
 
   const [form, setForm] = useState({
     name: '',
@@ -188,7 +192,83 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
       return url;
     }
-    return `${SOCKET_URL}/${url.replace(/^\/+/, '')}`;
+    const normalized = url.replace(/^\/+/, '').replace(/^uploads\/uploads\//, 'uploads/');
+    return `${SOCKET_URL}/${normalized}`;
+  };
+
+  const closePreviewModal = () => {
+    if (previewAtt?.url && previewAtt.url.startsWith('blob:')) {
+      URL.revokeObjectURL(previewAtt.url);
+    }
+    setPreviewAtt(null);
+  };
+
+  const handleOpenAttachment = async (task, att, index, forceDownload = false) => {
+    const key = `${task._id}-${att._id || index}`;
+    setOpeningAttKey(key);
+    setAttViewError('');
+    try {
+      const fName = att.originalName || att.fileName || att.name || `Attachment-${index + 1}`;
+      let res;
+      try {
+        res = await api.get(
+          `/tasks/${task._id}/attachments/${att._id || index}${forceDownload ? '?download=1' : ''}`,
+          { responseType: 'blob' }
+        );
+      } catch (primaryErr) {
+        // Fallback to direct Drive proxy if backend deployment hasn't rolled out the new task attachment route yet
+        const rawPath = String(att.fileUrl || att.url || '');
+        if (primaryErr?.response?.status === 404 && rawPath.includes('/api/files/drive/')) {
+          const drivePath = rawPath.replace(/^.*\/api/, '');
+          res = await api.get(drivePath, { responseType: 'blob' });
+        } else {
+          throw primaryErr;
+        }
+      }
+      const contentType = res.headers?.['content-type'] || att.fileType || att.mimeType || 'application/octet-stream';
+      const blob = new Blob([res.data], { type: contentType });
+      const blobUrl = URL.createObjectURL(blob);
+      const isImg = contentType.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(fName);
+      const isPdf = contentType === 'application/pdf' || /\.pdf$/i.test(fName);
+
+      if (!forceDownload && isImg) {
+        setPreviewAtt({ url: blobUrl, name: fName, type: 'image' });
+      } else if (!forceDownload && isPdf) {
+        const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        if (!win) {
+          setPreviewAtt({ url: blobUrl, name: fName, type: 'pdf' });
+        }
+      } else {
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = fName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      }
+    } catch (err) {
+      let msg = 'Unable to open attachment.';
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.message) msg = parsed.message;
+        } else if (err?.response?.data?.message) {
+          msg = err.response.data.message;
+        }
+      } catch {
+        // fallback message
+      }
+      if (err?.response?.status === 403) {
+        msg = msg || 'You do not have permission to view this attachment.';
+      } else if (err?.response?.status === 404) {
+        msg = msg || 'Attachment file was not found on server storage.';
+      }
+      setAttViewError(msg);
+    } finally {
+      setOpeningAttKey('');
+    }
   };
 
   // Filter tasks
@@ -683,13 +763,32 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
               </div>
               <button
                 style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#64748b' }}
-                onClick={() => setViewingTaskFiles(null)}
+                onClick={() => {
+                  setViewingTaskFiles(null);
+                  setAttViewError('');
+                }}
               >
                 ✖
               </button>
             </div>
 
             <div style={styles.modalBody}>
+              {attViewError && (
+                <div style={{
+                  marginBottom: 12,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  wordBreak: 'break-word',
+                  overflowWrap: 'anywhere',
+                }}>
+                  ⚠️ {attViewError}
+                </div>
+              )}
               {(!viewingTaskFiles.attachments || viewingTaskFiles.attachments.length === 0) ? (
                 <div style={{ textAlign: 'center', padding: 20, color: '#64748b' }}>
                   No files attached to this task.
@@ -699,7 +798,10 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
                   {viewingTaskFiles.attachments.map((att, index) => {
                     const fUrl = getFileUrl(att.fileUrl || att.url);
                     const fName = att.fileName || att.name || `Attachment-${index + 1}`;
-                    const isImg = (att.fileType || '').startsWith('image/') || /\.(jpg|jpeg|png|webp)$/i.test(fName);
+                    const isImg = (att.fileType || '').startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(fName);
+                    const isPdf = (att.fileType || '') === 'application/pdf' || /\.pdf$/i.test(fName);
+                    const attKey = `${viewingTaskFiles._id}-${att._id || index}`;
+                    const isOpening = openingAttKey === attKey;
 
                     return (
                       <div
@@ -708,18 +810,19 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: 10,
                           padding: 10,
                           borderRadius: 8,
                           border: '1px solid #e2e8f0',
                           background: '#f8fafc',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
                           {isImg ? (
-                            <img
-                              src={fUrl}
+                            <DriveImage
+                              src={att.fileUrl || att.url || fUrl}
                               alt={fName}
-                              style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, border: '1px solid #cbd5e1' }}
+                              style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, border: '1px solid #cbd5e1', flexShrink: 0 }}
                             />
                           ) : (
                             <div style={{
@@ -731,27 +834,42 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
                               alignItems: 'center',
                               justifyContent: 'center',
                               fontSize: 18,
+                              flexShrink: 0,
                             }}>
-                              📄
+                              {isPdf ? '📕' : '📄'}
                             </div>
                           )}
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>{fName}</div>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fName}</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>
                               {att.fileSize ? formatFileSize(att.fileSize) : 'Document'} • Uploaded by {att.uploadedByName || 'Admin'}
                             </div>
                           </div>
                         </div>
 
-                        <a
-                          href={fUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-sm btn-primary"
-                          style={{ fontSize: 11, padding: '4px 10px', textDecoration: 'none' }}
-                        >
-                          🔗 Open / View
-                        </a>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            disabled={isOpening}
+                            onClick={() => handleOpenAttachment(viewingTaskFiles, att, index, false)}
+                            className="btn btn-sm btn-primary"
+                            style={{ fontSize: 11, padding: '5px 10px' }}
+                          >
+                            {isOpening ? 'Opening...' : isImg || isPdf ? '🔗 Open / View' : '⬇️ Download'}
+                          </button>
+                          {(isImg || isPdf) && (
+                            <button
+                              type="button"
+                              disabled={isOpening}
+                              onClick={() => handleOpenAttachment(viewingTaskFiles, att, index, true)}
+                              className="btn btn-sm btn-secondary"
+                              style={{ fontSize: 11, padding: '5px 8px' }}
+                              title="Download file"
+                            >
+                              ⬇️
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -763,8 +881,50 @@ export default function TaskManagementPage({ LayoutComponent = AdminLayout }) {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setViewingTaskFiles(null)}
+                onClick={() => {
+                  setViewingTaskFiles(null);
+                  setAttViewError('');
+                }}
               >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: PREVIEW IMAGE / PDF ATTACHMENT ─────────────── */}
+      {previewAtt && (
+        <div
+          style={{ ...styles.modalBackdrop, zIndex: 10000 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closePreviewModal();
+          }}
+        >
+          <div style={{ ...styles.modalCard, maxWidth: 820, width: '94%', padding: 18 }}>
+            <div style={styles.modalHeader}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {previewAtt.name}
+              </h3>
+              <button type="button" onClick={closePreviewModal} style={styles.closeBtn || { background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#64748b' }}>✕</button>
+            </div>
+            <div style={{ padding: '14px 0', display: 'flex', justifyContent: 'center', alignItems: 'center', maxHeight: '72vh', overflow: 'auto', background: '#f8fafc', borderRadius: 8, marginTop: 10 }}>
+              {previewAtt.type === 'image' ? (
+                <img src={previewAtt.url} alt={previewAtt.name} style={{ maxWidth: '100%', maxHeight: '68vh', objectFit: 'contain', borderRadius: 6 }} />
+              ) : (
+                <iframe src={previewAtt.url} title={previewAtt.name} style={{ width: '100%', height: '68vh', border: 'none', borderRadius: 6 }} />
+              )}
+            </div>
+            <div style={{ ...styles.modalFooter, marginTop: 12 }}>
+              <a
+                href={previewAtt.url}
+                download={previewAtt.name}
+                className="btn btn-primary"
+                style={{ fontSize: 12, padding: '6px 14px', textDecoration: 'none' }}
+              >
+                ⬇️ Download
+              </a>
+              <button type="button" className="btn btn-secondary" onClick={closePreviewModal}>
                 Close
               </button>
             </div>

@@ -154,9 +154,11 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
 
   const presentCount = filtered.filter((r) => r.status === 'PRESENT').length;
   const lateCount = filtered.filter((r) => r.status === 'LATE' || r.isLate).length;
+  const halfDayCount = filtered.filter((r) => r.status === 'HALF_DAY').length;
+  const leaveCount = filtered.filter((r) => r.status === 'LEAVE').length;
   const absentCount = filtered.filter((r) => r.status === 'ABSENT' || r.status === 'NOT MARKED').length;
   const totalCount = filtered.length || 1;
-  const attendanceRatio = (((presentCount + lateCount) / totalCount) * 100).toFixed(1);
+  const attendanceRatio = (((presentCount + lateCount + halfDayCount * 0.5) / totalCount) * 100).toFixed(1);
 
   const departments = ['ALL', ...new Set(employees.map((e) => e.department).filter(Boolean))];
 
@@ -199,9 +201,11 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
       {/* Summary KPI Strip */}
       <div style={styles.summaryStrip}>
         <SummaryBox label="Total Records" val={filtered.length} color="#7A131A" />
-        <SummaryBox label="Present" val={presentCount} color="#7A131A" />
+        <SummaryBox label="Present" val={presentCount} color="#15803D" />
         <SummaryBox label="Late" val={lateCount} color="#F59E0B" />
-        <SummaryBox label="Absent" val={absentCount} color="#EF4444" />
+        <SummaryBox label="Half Day" val={halfDayCount} color="#7C3AED" />
+        <SummaryBox label="Leave" val={leaveCount} color="#2563EB" />
+        <SummaryBox label="Absent / Unmarked" val={absentCount} color="#EF4444" />
         <SummaryBox label="Attendance %" val={`${attendanceRatio}%`} color="#8B5CF6" />
       </div>
 
@@ -338,41 +342,62 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
                         updatedAt={rec.updatedAt}
                       />
                     </td>
-                    {canDeleteAttendance && (
+                    {(canEditAttendance || canDeleteAttendance) && (
                       <td style={{ ...styles.td, textAlign: 'right' }}>
-                        {recordId ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteModal({
-                                isOpen: true,
-                                item: {
-                                  ...rec,
-                                  name: displayName,
-                                  employeeId: displayCode,
-                                  date: displayDate,
-                                },
-                                reason: '',
-                                loading: false,
-                              })
-                            }
-                            title="Delete Attendance Record"
-                            style={{
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                              border: '1px solid #FECACA',
-                              background: '#FEF2F2',
-                              color: '#DC2626',
-                              fontWeight: 600,
-                              fontSize: 12,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            🗑️ Delete
-                          </button>
-                        ) : (
-                          <span style={{ color: '#94A3B8', fontSize: 12 }}>—</span>
-                        )}
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          {canEditAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => setManualModalOpen(true)}
+                              title="Edit / Mark Attendance"
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #CBD5E1',
+                                background: '#FFFFFF',
+                                color: '#0F172A',
+                                fontWeight: 600,
+                                fontSize: 12,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ✏️ Edit
+                            </button>
+                          )}
+                          {canDeleteAttendance && recordId ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteModal({
+                                  isOpen: true,
+                                  item: {
+                                    ...rec,
+                                    name: displayName,
+                                    employeeId: displayCode,
+                                    date: displayDate,
+                                  },
+                                  reason: '',
+                                  loading: false,
+                                })
+                              }
+                              title="Delete Attendance Record"
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #FECACA',
+                                background: '#FEF2F2',
+                                color: '#DC2626',
+                                fontWeight: 600,
+                                fontSize: 12,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              🗑️ Delete
+                            </button>
+                          ) : !canEditAttendance ? (
+                            <span style={{ color: '#94A3B8', fontSize: 12 }}>—</span>
+                          ) : null}
+                        </div>
                       </td>
                     )}
                   </tr>
