@@ -3,7 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import ConfirmModal from '../../components/ConfirmModal';
 import api from '../../services/api';
-import { printOfferLetterPdf } from '../../services/offerLetterPdfGenerator';
+import {
+  printOfferLetterPdf,
+  generateOfferLetterPdfBlob,
+  syncOfferLetterPdfToDrive,
+} from '../../services/offerLetterPdfGenerator';
+import { openDriveFileAuthenticated } from '../../services/pdfHtmlRenderer';
 import { COMPANY_LOGO_DATA_URL } from '../../constants/companyLogo';
 
 const EXACT_15_RULES = [
@@ -163,8 +168,18 @@ export default function AdminOfferLettersPage({ subRoute = 'list', offerLetterId
     if (!quickEditOffer) return;
     setQuickEditSubmitting(true);
     try {
-      await api.put(`/offer-letters/${quickEditOffer._id}`, quickEditOffer);
-      setToast({ message: `Offer letter ${quickEditOffer.offerLetterNumber} updated successfully.`, type: 'success' });
+      const res = await api.put(`/offer-letters/${quickEditOffer._id}`, quickEditOffer);
+      const savedOffer = res.data?.offerLetter || res.data?.data || quickEditOffer;
+      let driveMsg = '';
+      if (savedOffer?._id) {
+        try {
+          await syncOfferLetterPdfToDrive(savedOffer);
+          driveMsg = ' & PDF synced to Google Drive';
+        } catch (driveErr) {
+          console.warn('Offer letter PDF Drive sync warning:', driveErr?.message);
+        }
+      }
+      setToast({ message: `Offer letter ${quickEditOffer.offerLetterNumber} updated successfully${driveMsg}.`, type: 'success' });
       setQuickEditOffer(null);
       fetchOfferLetters();
     } catch (err) {
@@ -247,10 +262,19 @@ export default function AdminOfferLettersPage({ subRoute = 'list', offerLetterId
     e.preventDefault();
     setSubmitting(true);
     try {
+      let res;
       if (subRoute === 'edit' && offerLetterId) {
-        await api.put(`/offer-letters/${offerLetterId}`, formDoc);
+        res = await api.put(`/offer-letters/${offerLetterId}`, formDoc);
       } else {
-        await api.post('/offer-letters', formDoc);
+        res = await api.post('/offer-letters', formDoc);
+      }
+      const savedOffer = res.data?.offerLetter || res.data?.data;
+      if (savedOffer?._id) {
+        try {
+          await syncOfferLetterPdfToDrive(savedOffer);
+        } catch (driveErr) {
+          console.warn('Offer letter auto PDF Drive sync warning:', driveErr?.message);
+        }
       }
       fetchOfferLetters();
       navigate('/super-admin/offer-letters');
@@ -261,12 +285,43 @@ export default function AdminOfferLettersPage({ subRoute = 'list', offerLetterId
     }
   };
 
+  const handleManualSyncOfferPdf = async (offer) => {
+    if (!offer?._id) return;
+    try {
+      setEmailSending(true);
+      const res = await syncOfferLetterPdfToDrive(offer);
+      if (res?.offerLetter) {
+        setSelectedOffer(res.offerLetter);
+      }
+      setToast({ message: res?.message || 'Offer Letter PDF saved to Google Drive!', type: 'success' });
+      fetchOfferLetters();
+    } catch (err) {
+      setToast({ message: err.response?.data?.message || 'Failed to sync PDF to Drive.', type: 'error' });
+    } finally {
+      setEmailSending(false);
+    }
+  };
+
   const handleSendEmail = async (id) => {
     if (!window.confirm('Send this official Offer Letter PDF to candidate email?')) return;
     setEmailSending(true);
     try {
-      await api.post(`/offer-letters/${id}/send-email`, {});
-      alert('Offer Letter emailed to candidate successfully!');
+      let offerObj = selectedOffer?._id === id ? selectedOffer : offerLetters.find((o) => o._id === id);
+      if (!offerObj) {
+        const fetchRes = await api.get(`/offer-letters/${id}`);
+        offerObj = fetchRes.data?.offerLetter || fetchRes.data?.data;
+      }
+      let pdfBase64 = '';
+      if (offerObj) {
+        try {
+          const generated = await generateOfferLetterPdfBlob(offerObj);
+          pdfBase64 = generated.base64;
+        } catch (pdfErr) {
+          console.warn('Could not attach Offer Letter PDF binary before send:', pdfErr?.message);
+        }
+      }
+      await api.post(`/offer-letters/${id}/send-email`, { pdfBase64 });
+      setToast({ message: 'Offer Letter emailed & synced to Google Drive!', type: 'success' });
       fetchOfferLetters();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to send email.');
@@ -394,7 +449,27 @@ export default function AdminOfferLettersPage({ subRoute = 'list', offerLetterId
               <h2 style={styles.formTitle}>Offer Letter Ref: {selectedOffer.offerLetterNumber}</h2>
               <p style={{ color: '#64748B', fontSize: 13, margin: '2px 0 0 0' }}>Candidate: {selectedOffer.candidateName} • Status: {selectedOffer.status}</p>
             </div>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {(selectedOffer.pdfDriveFileId || selectedOffer.pdfUrl) ? (
+                <button
+                  onClick={() => openDriveFileAuthenticated({
+                    url: selectedOffer.pdfUrl,
+                    driveFileId: selectedOffer.pdfDriveFileId,
+                    fileName: selectedOffer.pdfFileName || `${selectedOffer.offerLetterNumber}.pdf`,
+                  })}
+                  style={{ ...styles.secondaryBtn, color: '#15803D', borderColor: '#BBF7D0', background: '#F0FDF4' }}
+                >
+                  ☁️ Open Drive PDF ↗
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleManualSyncOfferPdf(selectedOffer)}
+                  disabled={emailSending}
+                  style={{ ...styles.secondaryBtn, color: '#9F0B22', borderColor: '#FECDD3', background: '#FFF1F2' }}
+                >
+                  ☁️ {emailSending ? 'Syncing...' : 'Save PDF to Drive'}
+                </button>
+              )}
               <button onClick={() => handleSendEmail(selectedOffer._id)} disabled={emailSending} style={{ ...styles.primaryBtn, background: '#7A131A' }}>
                 ✉️ {emailSending ? 'Sending...' : 'Email to Candidate'}
               </button>
@@ -564,7 +639,14 @@ export default function AdminOfferLettersPage({ subRoute = 'list', offerLetterId
                   <tbody>
                     {filtered.map((o) => (
                       <tr key={o._id} style={styles.tr}>
-                        <td style={{ ...styles.td, fontWeight: 700, color: '#9F0B22' }}>{o.offerLetterNumber}</td>
+                        <td style={{ ...styles.td, fontWeight: 700, color: '#9F0B22' }}>
+                          <div>{o.offerLetterNumber}</div>
+                          {o.pdfDriveFileId ? (
+                            <span style={{ display: 'inline-block', marginTop: 3, fontSize: 10, padding: '2px 6px', borderRadius: 4, background: '#DCFCE7', color: '#15803D', fontWeight: 700 }}>
+                              ☁️ Drive PDF
+                            </span>
+                          ) : null}
+                        </td>
                         <td style={{ ...styles.td, fontWeight: 600 }}>
                           <div>{o.candidateName}</div>
                           <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{o.email}</div>

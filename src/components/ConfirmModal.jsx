@@ -8,14 +8,16 @@ export default function ConfirmModal({
   onCancel,
   danger = false,
   loading = false,
+  children = null,
 }) {
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
+    <div className="modal-overlay" onClick={loading ? undefined : onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2 className="modal-title">{title}</h2>
         <p className="modal-message">{message}</p>
+        {children}
         <div className="modal-actions">
           <button
             className="btn btn-secondary"

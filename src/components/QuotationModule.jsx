@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { io } from "socket.io-client";
 import { PREDEFINED_ACCESSORIES } from "../constants/predefinedAccessories";
@@ -7,25 +7,107 @@ import {
   buildQuotationHtml,
   formatDate,
   formatINR,
+  generateQuotationPdfBlob,
   printQuotation,
+  syncQuotationPdfToDrive,
   utf8ToBase64,
 } from "../services/quotationWebPdf";
 import LoadingSpinner from "./LoadingSpinner";
+import DriveImage from "./DriveImage";
+import { openDriveFileAuthenticated } from "../services/pdfHtmlRenderer";
+
+const MAX_QUOTATION_FILE_SIZE_MB = 100;
+const MAX_QUOTATION_FILE_SIZE = MAX_QUOTATION_FILE_SIZE_MB * 1024 * 1024;
+const MAX_QUOTATION_TOTAL_UPLOAD_MB = 500;
+const MAX_QUOTATION_TOTAL_UPLOAD = MAX_QUOTATION_TOTAL_UPLOAD_MB * 1024 * 1024;
+const MAX_QUOTATION_FILES = 20;
+
+const ALLOWED_QUOTATION_ATTACHMENT_EXTS = new Set([
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+  "pdf",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "csv",
+  "txt",
+]);
+
+function formatQuotationFileSize(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${parseFloat((bytes / Math.pow(1024, idx)).toFixed(1))} ${units[idx]}`;
+}
+
+/**
+ * Compress large browser images before multipart upload while maintaining visual quality.
+ * Non-image files (PDF, DOCX, XLSX) and small images (< 300KB) pass through untouched.
+ */
+async function compressImageFile(file, maxDim = 2048, quality = 0.84) {
+  if (!file || !file.type || !file.type.startsWith("image/") || file.size < 300 * 1024) {
+    return file;
+  }
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = imgUrl;
+      });
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, width, height);
+      const outType = file.type === "image/png" ? "image/png" : "image/jpeg";
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, outType, quality));
+      if (blob && blob.size < file.size) {
+        return new File([blob], file.name, { type: outType });
+      }
+      return file;
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  } catch {
+    return file;
+  }
+}
 
 export const resolveAccessoryImageSrc = (img) => {
-  if (!img) return "";
+  if (!img || typeof img !== "string") return "";
+  const trimmed = img.trim();
+  if (!trimmed) return "";
   if (
-    img.startsWith("data:") ||
-    img.startsWith("http://") ||
-    img.startsWith("https://")
-  )
-    return img;
-  if (img.startsWith("/hardware-accessories/")) return img;
-  if (img.startsWith("/")) {
-    const base = (api?.defaults?.baseURL || "").replace(/\/api\/?$/, "");
-    return base ? `${base}${img}` : img;
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
   }
-  return img;
+  if (trimmed.startsWith("/hardware-accessories/") || trimmed.startsWith("hardware-accessories/")) {
+    return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  }
+  const base = (api?.defaults?.baseURL || "").replace(/\/api\/?$/, "");
+  const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return base ? `${base}${normalized}` : normalized;
 };
 
 const DEFAULT_ROOMS = [
@@ -363,6 +445,13 @@ export default function QuotationModule({
   const [accFormUnit, setAccFormUnit] = useState("Pcs");
   const [accFormPrice, setAccFormPrice] = useState("");
   const [editingAccIndex, setEditingAccIndex] = useState(null);
+
+  // Large Upload & Multi-Attachment Quotation State (up to 100MB/file)
+  const pendingFileMapRef = useRef(new Map());
+  const [existingAttachments, setExistingAttachments] = useState([]);
+  const [newAttachmentFiles, setNewAttachmentFiles] = useState([]);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [attachmentError, setAttachmentError] = useState("");
 
   const filteredPredefinedAccessories = useMemo(() => {
     return catalogAccessories.filter((item) => {
@@ -825,37 +914,95 @@ export default function QuotationModule({
     }
   };
 
-  const handleAccImageUpload = (e) => {
+  const handleAccImageUpload = async (e) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     if (files.length === 0) return;
     const validFiles = files.filter((f) => {
-      if (f.size > 10 * 1024 * 1024) {
-        alert(`File ${f.name} exceeds 10MB limit.`);
+      if (f.size > MAX_QUOTATION_FILE_SIZE) {
+        alert(`File "${f.name}" exceeds maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB per file.`);
         return false;
       }
       return true;
     });
     if (validFiles.length === 0) return;
 
-    let loaded = 0;
-    const newResults = [];
-    validFiles.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        newResults.push(reader.result);
-        loaded++;
-        if (loaded === validFiles.length) {
-          setAccFormImages((prev) => {
-            const combined = [...prev, ...newResults];
-            setAccFormImage(combined[0] || "");
-            return combined;
-          });
-          setAccFormImageId("");
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const previewUrls = [];
+    for (const file of validFiles) {
+      const processedFile = await compressImageFile(file);
+      if (processedFile.size > MAX_QUOTATION_FILE_SIZE) {
+        alert(`Compressed image "${file.name}" still exceeds ${MAX_QUOTATION_FILE_SIZE_MB}MB.`);
+        continue;
+      }
+      const objectUrl = URL.createObjectURL(processedFile);
+      pendingFileMapRef.current.set(objectUrl, {
+        blob: processedFile,
+        name: file.name,
+        type: processedFile.type || file.type || "image/jpeg",
+      });
+      previewUrls.push(objectUrl);
+    }
+
+    if (previewUrls.length > 0) {
+      setAccFormImages((prev) => {
+        const combined = [...prev, ...previewUrls];
+        setAccFormImage(combined[0] || "");
+        return combined;
+      });
+      setAccFormImageId("");
+    }
+  };
+
+  const handleQuotationAttachmentSelect = async (e) => {
+    const selected = Array.from(e.target.files || []);
     e.target.value = "";
+    setAttachmentError("");
+    if (selected.length === 0) return;
+
+    if (newAttachmentFiles.length + selected.length > MAX_QUOTATION_FILES) {
+      setAttachmentError(`Maximum ${MAX_QUOTATION_FILES} attachments allowed per upload.`);
+      return;
+    }
+
+    const nextList = [...newAttachmentFiles];
+    let runningBytes = nextList.reduce((acc, f) => acc + (f.size || 0), 0);
+
+    for (const rawFile of selected) {
+      const ext = (rawFile.name.split(".").pop() || "").toLowerCase();
+      if (!ALLOWED_QUOTATION_ATTACHMENT_EXTS.has(ext)) {
+        setAttachmentError(
+          `Unsupported file type ".${ext}". Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, JPEG, PNG, WEBP.`
+        );
+        return;
+      }
+      if (rawFile.size > MAX_QUOTATION_FILE_SIZE) {
+        setAttachmentError(
+          `File "${rawFile.name}" (${formatQuotationFileSize(rawFile.size)}) exceeds the ${MAX_QUOTATION_FILE_SIZE_MB}MB limit.`
+        );
+        return;
+      }
+
+      const processed = rawFile.type?.startsWith("image/")
+        ? await compressImageFile(rawFile)
+        : rawFile;
+
+      // Prevent duplicate attachment selection (same filename + size)
+      const isDup =
+        nextList.some((f) => f.name === processed.name && f.size === processed.size) ||
+        existingAttachments.some((a) => (a.originalName || a.fileName) === processed.name && Number(a.fileSize || 0) === processed.size);
+      if (isDup) continue;
+
+      if (runningBytes + processed.size > MAX_QUOTATION_TOTAL_UPLOAD) {
+        setAttachmentError(
+          `Combined attachment size exceeds the ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB total request limit.`
+        );
+        return;
+      }
+      runningBytes += processed.size;
+      nextList.push(processed);
+    }
+
+    setNewAttachmentFiles(nextList);
   };
 
   const handleRemoveSingleAccFormImage = (indexToRemove) => {
@@ -965,18 +1112,19 @@ export default function QuotationModule({
     setShowAccGalleryModal(false);
   };
 
-  const handleCustomModalItemUpload = (e) => {
+  const handleCustomModalItemUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      alert("Image size should not exceed 10MB.");
+    if (file.size > MAX_QUOTATION_FILE_SIZE) {
+      alert(`Image size should not exceed ${MAX_QUOTATION_FILE_SIZE_MB}MB.`);
       return;
     }
+    const processed = await compressImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       setCustomModalItemImage(reader.result);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(processed);
   };
 
   const handleSaveCustomModalItem = () => {
@@ -1529,6 +1677,10 @@ export default function QuotationModule({
           : DEFAULT_MILESTONES,
       );
       setQuotationNotes(existing.notes || "");
+      setExistingAttachments(Array.isArray(existing.attachments) ? existing.attachments : []);
+      setNewAttachmentFiles([]);
+      setUploadProgress(0);
+      setAttachmentError("");
     } else {
       setEditingQuotationId(null);
       setClientName("");
@@ -1562,6 +1714,10 @@ export default function QuotationModule({
       setEditingAccIndex(null);
       setMilestones(DEFAULT_MILESTONES);
       setQuotationNotes("");
+      setExistingAttachments([]);
+      setNewAttachmentFiles([]);
+      setUploadProgress(0);
+      setAttachmentError("");
     }
     setShowCustomCategoryInput(false);
     setShowCustomSubItemInput(false);
@@ -1637,36 +1793,124 @@ export default function QuotationModule({
     }
 
     setIsActionLoading(true);
+    setUploadProgress(0);
+    setError("");
     try {
-      const MAX_SIZE = 50 * 1024 * 1024; // 50MB
+      const MAX_SIZE = MAX_QUOTATION_FILE_SIZE; // 100MB per file
       let hasFiles = false;
+      let totalUploadBytes = 0;
       const formData = new FormData();
       const updatedStandaloneAccessories = [...standaloneAccessories];
 
       for (let i = 0; i < updatedStandaloneAccessories.length; i++) {
-        const acc = updatedStandaloneAccessories[i];
-        if (acc.image && acc.image.startsWith("data:image")) {
-          // Convert base64 to Blob
-          const res = await fetch(acc.image);
-          const blob = await res.blob();
+        const acc = { ...updatedStandaloneAccessories[i] };
+        const rawImgs =
+          Array.isArray(acc.images) && acc.images.length > 0
+            ? [...acc.images]
+            : acc.image
+              ? [acc.image]
+              : [];
 
-          if (blob.size > MAX_SIZE) {
+        const resolvedImgs = [];
+        const pendingBlobsToUpload = [];
+
+        for (let j = 0; j < rawImgs.length; j++) {
+          const imgSrc = rawImgs[j];
+          if (!imgSrc || typeof imgSrc !== "string") continue;
+
+          if (imgSrc.startsWith("blob:")) {
+            const pending = pendingFileMapRef.current.get(imgSrc);
+            if (pending?.blob) {
+              if (pending.blob.size > MAX_SIZE) {
+                alert(
+                  `An image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+                );
+                setIsActionLoading(false);
+                return;
+              }
+              totalUploadBytes += pending.blob.size;
+              const ext = (pending.type || "image/jpeg").split("/")[1] || "jpg";
+              const filename = pending.name || `image_${i}_${j}.${ext}`;
+              pendingBlobsToUpload.push({
+                slotIndex: resolvedImgs.length,
+                blob: pending.blob,
+                filename,
+              });
+              resolvedImgs.push("");
+            }
+          } else if (imgSrc.startsWith("data:image")) {
+            const res = await fetch(imgSrc);
+            const blob = await res.blob();
+            if (blob.size > MAX_SIZE) {
+              alert(
+                `An image for accessory "${acc.name}" exceeds the maximum allowed size of ${MAX_QUOTATION_FILE_SIZE_MB}MB.`,
+              );
+              setIsActionLoading(false);
+              return;
+            }
+            totalUploadBytes += blob.size;
+            const ext = (blob.type || "image/jpeg").split("/")[1] || "jpg";
+            pendingBlobsToUpload.push({
+              slotIndex: resolvedImgs.length,
+              blob,
+              filename: `image_${i}_${j}.${ext}`,
+            });
+            resolvedImgs.push("");
+          } else {
+            resolvedImgs.push(imgSrc);
+          }
+        }
+
+        if (pendingBlobsToUpload.length > 0) {
+          if (totalUploadBytes > MAX_QUOTATION_TOTAL_UPLOAD) {
             alert(
-              `The image for accessory "${acc.name}" exceeds the maximum allowed size of 50MB.`,
+              `Total upload size (${formatQuotationFileSize(totalUploadBytes)}) exceeds ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB limit.`
             );
             setIsActionLoading(false);
             return;
           }
-
-          hasFiles = true;
-          const ext = blob.type.split("/")[1] || "jpg";
-          const filename = `image_${i}.${ext}`;
-
-          formData.append("images", blob, `idx_${i}_${filename}`);
-
-          // Clear out the base64 from the payload JSON so it doesn't get sent twice
-          updatedStandaloneAccessories[i].image = "";
+          const imgUploadForm = new FormData();
+          imgUploadForm.append("folderType", "Quotations");
+          for (const item of pendingBlobsToUpload) {
+            imgUploadForm.append("files", item.blob, item.filename);
+          }
+          const uploadRes = await api.post("/files/upload", imgUploadForm, {
+            timeout: 600000,
+            headers: { "Content-Type": undefined },
+          });
+          const uploadedList = uploadRes.data?.data || [];
+          pendingBlobsToUpload.forEach((item, idx) => {
+            const uploadedMeta = uploadedList[idx];
+            if (uploadedMeta?.fileUrl) {
+              resolvedImgs[item.slotIndex] = uploadedMeta.fileUrl;
+            }
+          });
         }
+
+        const cleanImgs = [...new Set(resolvedImgs.filter(Boolean))];
+        acc.images = cleanImgs;
+        acc.image = cleanImgs[0] || "";
+        updatedStandaloneAccessories[i] = acc;
+      }
+
+      // Stream multi-file quotation attachments directly (no Base64 conversion)
+      for (const attFile of newAttachmentFiles) {
+        if (attFile.size > MAX_SIZE) {
+          alert(`Attachment "${attFile.name}" exceeds ${MAX_QUOTATION_FILE_SIZE_MB}MB per file.`);
+          setIsActionLoading(false);
+          return;
+        }
+        hasFiles = true;
+        totalUploadBytes += attFile.size;
+        formData.append("attachments", attFile, attFile.name);
+      }
+
+      if (totalUploadBytes > MAX_QUOTATION_TOTAL_UPLOAD) {
+        alert(
+          `Total upload size (${formatQuotationFileSize(totalUploadBytes)}) exceeds ${MAX_QUOTATION_TOTAL_UPLOAD_MB}MB limit.`
+        );
+        setIsActionLoading(false);
+        return;
       }
 
       const payloadObj = {
@@ -1684,6 +1928,7 @@ export default function QuotationModule({
         siteLocation: siteLocation.trim() || clientAddress.trim(),
         items: currentItems,
         standaloneAccessories: updatedStandaloneAccessories,
+        attachments: existingAttachments,
         pricing: {
           handlingFeePercent: parseFloat(handlingPercent) || 0,
           designFeePercent: parseFloat(designPercent) || 0,
@@ -1698,34 +1943,70 @@ export default function QuotationModule({
       };
 
       let finalPayload = payloadObj;
-      let config = {};
+      let config = { timeout: 600000 };
 
       if (hasFiles) {
         formData.append("data", JSON.stringify(payloadObj));
         finalPayload = formData;
-        // MUST be undefined so Axios/browser automatically sets multipart/form-data with the correct boundary!
-        config = { headers: { "Content-Type": undefined } };
+        config = {
+          timeout: 600000,
+          headers: { "Content-Type": undefined },
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              const pct = Math.min(
+                100,
+                Math.round((progressEvent.loaded * 100) / progressEvent.total),
+              );
+              setUploadProgress(pct);
+            }
+          },
+        };
       }
 
+      let savedQuotation = null;
       if (editingQuotationId) {
-        await api.put(
+        const res = await api.put(
           `/quotations/${editingQuotationId}`,
           finalPayload,
           config,
         );
-        setSuccess("Quotation updated successfully!");
+        savedQuotation = res.data?.quotation || null;
+        setSuccess("Quotation updated & syncing exact PDF to Google Drive...");
       } else {
-        await api.post("/quotations", finalPayload, config);
-        setSuccess("Quotation generated successfully!");
+        const res = await api.post("/quotations", finalPayload, config);
+        savedQuotation = res.data?.quotation || null;
+        setSuccess("Quotation generated & syncing exact PDF to Google Drive...");
       }
 
+      if (savedQuotation?._id) {
+        try {
+          const driveRes = await syncQuotationPdfToDrive(savedQuotation);
+          if (driveRes?.success) {
+            setSuccess(
+              editingQuotationId
+                ? `Quotation ${savedQuotation.quotationNumber} updated & exact PDF saved to Google Drive!`
+                : `Quotation ${savedQuotation.quotationNumber} created & exact PDF saved to Google Drive!`
+            );
+          }
+        } catch (pdfSyncErr) {
+          console.warn("Auto Google Drive PDF sync warning:", pdfSyncErr);
+        }
+      }
+
+      setUploadProgress(0);
+      setNewAttachmentFiles([]);
       setShowCreateModal(false);
       fetchData();
       if (subRoute !== "list") {
         navigate(basePath);
       }
     } catch (err) {
-      setError(err?.response?.data?.message || "Failed to save quotation.");
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        "Failed to save quotation.";
+      setError(msg);
+      alert(msg);
     } finally {
       setIsActionLoading(false);
     }
@@ -1764,8 +2045,14 @@ export default function QuotationModule({
     }
     setIsActionLoading(true);
     try {
-      const htmlContent = buildQuotationHtml(selectedQuotation);
-      const base64Pdf = utf8ToBase64(htmlContent);
+      let base64Pdf = "";
+      try {
+        const generated = await generateQuotationPdfBlob(selectedQuotation);
+        base64Pdf = generated.base64;
+      } catch {
+        const htmlContent = buildQuotationHtml(selectedQuotation);
+        base64Pdf = utf8ToBase64(htmlContent);
+      }
 
       await api.post(`/quotations/${selectedQuotation._id}/send`, {
         recipientEmail: emailRecipient.trim(),
@@ -4121,7 +4408,7 @@ export default function QuotationModule({
                                   }}
                                   title={nameHint}
                                 >
-                                  <img
+                                  <DriveImage
                                     src={resolveAccessoryImageSrc(imgSrc)}
                                     alt={nameHint}
                                     style={{
@@ -4374,44 +4661,28 @@ export default function QuotationModule({
                                     return (
                                       <div
                                         style={{
-                                          position: "relative",
-                                          display: "inline-block",
+                                          display: "flex",
+                                          flexWrap: "wrap",
+                                          gap: 4,
+                                          maxWidth: 180,
                                         }}
                                       >
-                                        <img
-                                          src={resolveAccessoryImageSrc(
-                                            imgs[0],
-                                          )}
-                                          alt={acc.name}
-                                          style={{
-                                            width: 40,
-                                            height: 40,
-                                            objectFit: "contain",
-                                            borderRadius: 4,
-                                            border: "1px solid #cbd5e1",
-                                            backgroundColor: "#ffffff",
-                                            display: "inline-block",
-                                          }}
-                                        />
-                                        {imgs.length > 1 && (
-                                          <span
+                                        {imgs.map((imgSrc, imgIdx) => (
+                                          <DriveImage
+                                            key={imgIdx}
+                                            src={resolveAccessoryImageSrc(imgSrc)}
+                                            alt={`${acc.name} ${imgIdx + 1}`}
                                             style={{
-                                              position: "absolute",
-                                              bottom: -2,
-                                              right: -2,
-                                              backgroundColor: "#7A131A",
-                                              color: "#ffffff",
-                                              fontSize: 9,
-                                              fontWeight: 700,
-                                              borderRadius: 8,
-                                              padding: "1px 4px",
-                                              lineHeight: 1.1,
+                                              width: 38,
+                                              height: 38,
+                                              objectFit: "contain",
+                                              borderRadius: 4,
+                                              border: "1px solid #cbd5e1",
+                                              backgroundColor: "#ffffff",
+                                              display: "inline-block",
                                             }}
-                                            title={`${imgs.length} photos selected`}
-                                          >
-                                            +{imgs.length - 1}
-                                          </span>
-                                        )}
+                                          />
+                                        ))}
                                       </div>
                                     );
                                   })()}
@@ -5046,6 +5317,104 @@ export default function QuotationModule({
                   </div>
 
                   <div style={{ marginBottom: 16 }}>
+                    <label style={styles.label}>
+                      Quotation Attachments (Drawings, Large PDFs, Docs, Images — up to {MAX_QUOTATION_FILE_SIZE_MB}MB per file)
+                    </label>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                      onChange={handleQuotationAttachmentSelect}
+                      style={{ ...styles.formInput, padding: "6px" }}
+                    />
+                    {attachmentError && (
+                      <div style={{ fontSize: 12, color: "#dc2626", marginTop: 4, fontWeight: 600 }}>
+                        ⚠️ {attachmentError}
+                      </div>
+                    )}
+                    {existingAttachments.length > 0 && (
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>
+                          Existing Saved Attachments ({existingAttachments.length}):
+                        </div>
+                        {existingAttachments.map((att, idx) => (
+                          <div
+                            key={`${att.driveFileId || att.fileUrl || att.fileName}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#f8fafc",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: 6,
+                              padding: "4px 8px",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              📎 {att.originalName || att.fileName} ({formatQuotationFileSize(att.fileSize)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExistingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              style={{ border: "none", background: "none", color: "#dc2626", cursor: "pointer", fontSize: 12, fontWeight: 700 }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {newAttachmentFiles.length > 0 && (
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#0369a1" }}>
+                          Pending Upload ({newAttachmentFiles.length} file(s)):
+                        </div>
+                        {newAttachmentFiles.map((file, idx) => (
+                          <div
+                            key={`${file.name}-${file.size}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#f0f9ff",
+                              border: "1px solid #bae6fd",
+                              borderRadius: 6,
+                              padding: "4px 8px",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              ⬆️ {file.name} ({formatQuotationFileSize(file.size)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNewAttachmentFiles((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              style={{ border: "none", background: "none", color: "#dc2626", cursor: "pointer", fontSize: 12, fontWeight: 700 }}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {isActionLoading && uploadProgress > 0 && (
+                      <div style={{ marginTop: 8 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#0f766e", marginBottom: 4 }}>
+                          Uploading files... {uploadProgress}%
+                        </div>
+                        <div style={{ width: "100%", height: 8, background: "#e2e8f0", borderRadius: 4, overflow: "hidden" }}>
+                          <div style={{ width: `${uploadProgress}%`, height: "100%", background: "#0f766e", transition: "width 0.2s ease" }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ marginBottom: 16 }}>
                     <label style={styles.label}>Internal Notes / Terms</label>
                     <textarea
                       rows={3}
@@ -5115,6 +5484,83 @@ export default function QuotationModule({
             </div>
 
             <div style={{ margin: "16px 0" }}>
+              {/* Official Quotation PDF on Google Drive Banner */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: 8,
+                  padding: "10px 14px",
+                  marginBottom: 14,
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ fontSize: 12, color: "#166534", fontWeight: 700 }}>
+                  {selectedQuotation.pdfDriveFileId || selectedQuotation.pdfUrl
+                    ? "☁️ Official Quotation PDF synced on Google Drive"
+                    : "☁️ Sync this exact Quotation PDF to Google Drive"}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {(selectedQuotation.pdfDriveFileId || selectedQuotation.pdfUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => openDriveFileAuthenticated({
+                        url: selectedQuotation.pdfUrl,
+                        driveFileId: selectedQuotation.pdfDriveFileId,
+                        fileName: `Quotation_${selectedQuotation.quotationNumber || "PDF"}.pdf`,
+                      })}
+                      style={{
+                        padding: "5px 10px",
+                        background: "#15803d",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Open Drive PDF ↗
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isActionLoading}
+                    onClick={async () => {
+                      setIsActionLoading(true);
+                      try {
+                        const res = await syncQuotationPdfToDrive(selectedQuotation);
+                        if (res?.quotation) {
+                          setSelectedQuotation(res.quotation);
+                          fetchData();
+                          setSuccess(`Exact PDF synced to Google Drive!`);
+                        }
+                      } catch (err) {
+                        alert(err?.response?.data?.message || "Failed to sync PDF to Google Drive.");
+                      } finally {
+                        setIsActionLoading(false);
+                      }
+                    }}
+                    style={{
+                      padding: "5px 10px",
+                      background: "#ffffff",
+                      color: "#15803d",
+                      border: "1px solid #15803d",
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {isActionLoading ? "Syncing..." : selectedQuotation.pdfDriveFileId ? "🔄 Update Drive PDF" : "☁️ Save PDF to Drive"}
+                  </button>
+                </div>
+              </div>
+
               <div
                 style={{
                   display: "grid",
@@ -5365,42 +5811,28 @@ export default function QuotationModule({
                                 return (
                                   <div
                                     style={{
-                                      position: "relative",
-                                      display: "inline-block",
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: 4,
+                                      maxWidth: 200,
                                     }}
                                   >
-                                    <img
-                                      src={resolveAccessoryImageSrc(imgs[0])}
-                                      alt={acc.name}
-                                      style={{
-                                        width: 40,
-                                        height: 40,
-                                        objectFit: "contain",
-                                        borderRadius: 4,
-                                        border: "1px solid #cbd5e1",
-                                        backgroundColor: "#ffffff",
-                                        display: "inline-block",
-                                      }}
-                                    />
-                                    {imgs.length > 1 && (
-                                      <span
+                                    {imgs.map((imgSrc, imgIdx) => (
+                                      <DriveImage
+                                        key={imgIdx}
+                                        src={resolveAccessoryImageSrc(imgSrc)}
+                                        alt={`${acc.name} ${imgIdx + 1}`}
                                         style={{
-                                          position: "absolute",
-                                          bottom: -2,
-                                          right: -2,
-                                          backgroundColor: "#7A131A",
-                                          color: "#ffffff",
-                                          fontSize: 9,
-                                          fontWeight: 700,
-                                          borderRadius: 8,
-                                          padding: "1px 4px",
-                                          lineHeight: 1.1,
+                                          width: 42,
+                                          height: 42,
+                                          objectFit: "contain",
+                                          borderRadius: 4,
+                                          border: "1px solid #cbd5e1",
+                                          backgroundColor: "#ffffff",
+                                          display: "inline-block",
                                         }}
-                                        title={`${imgs.length} photos selected`}
-                                      >
-                                        +{imgs.length - 1}
-                                      </span>
-                                    )}
+                                      />
+                                    ))}
                                   </div>
                                 );
                               })()}
@@ -5439,6 +5871,72 @@ export default function QuotationModule({
                           </div>
                         ),
                       )}
+                    </div>
+                  </div>
+                )}
+
+              {/* Quotation Attachments (PDF, Drawings, Docs, Images) */}
+              {Array.isArray(selectedQuotation.attachments) &&
+                selectedQuotation.attachments.length > 0 && (
+                  <div
+                    style={{
+                      background: "#f8fafc",
+                      padding: 12,
+                      borderRadius: 8,
+                      border: "1px solid #e2e8f0",
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: "#64748b",
+                        textTransform: "uppercase",
+                        marginBottom: 8,
+                      }}
+                    >
+                      Quotation Attachments ({selectedQuotation.attachments.length})
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {selectedQuotation.attachments.map((att, idx) => {
+                        const rawPath = att.fileUrl || att.driveUrl || "";
+                        const resolvedUrl = resolveAccessoryImageSrc(rawPath);
+                        return (
+                          <div
+                            key={`${att.driveFileId || att.fileUrl || att.fileName}-${idx}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#fff",
+                              padding: "6px 10px",
+                              borderRadius: 6,
+                              border: "1px solid #e2e8f0",
+                              fontSize: 12,
+                            }}
+                          >
+                            <span>
+                              📎 <strong>{att.originalName || att.fileName}</strong>{" "}
+                              {att.fileSize ? `(${formatQuotationFileSize(att.fileSize)})` : ""}
+                            </span>
+                            {resolvedUrl && (
+                              <a
+                                href={resolvedUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{
+                                  color: "#7A131A",
+                                  fontWeight: 700,
+                                  textDecoration: "none",
+                                }}
+                              >
+                                Open / Download ↗
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -6197,29 +6695,16 @@ export default function QuotationModule({
       {/* MODAL: PREDEFINED HARDWARE ACCESSORIES GALLERY */}
       {showAccGalleryModal && (
         <div
-          style={{
-            ...styles.modalBackdrop,
-            zIndex: 9999,
-          }}
+          className="acc-gallery-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowAccGalleryModal(false);
             }
           }}
         >
-          <div
-            style={{
-              ...styles.modalCard,
-              maxWidth: 880,
-              width: "95%",
-              maxHeight: "88vh",
-              display: "flex",
-              flexDirection: "column",
-              padding: 20,
-            }}
-          >
+          <div className="acc-gallery-modal">
             {/* Modal Header */}
-            <div style={styles.modalHeader}>
+            <div style={{ ...styles.modalHeader, flexShrink: 0 }}>
               <div>
                 <h3
                   style={{
@@ -6263,10 +6748,11 @@ export default function QuotationModule({
                 justifyContent: "space-between",
                 padding: "12px 0",
                 borderBottom: "1px solid #f1f5f9",
+                flexShrink: 0,
               }}
             >
               {/* Search input */}
-              <div style={{ flex: "1 1 240px", position: "relative" }}>
+              <div style={{ flex: "1 1 240px", minWidth: 0, position: "relative" }}>
                 <input
                   type="text"
                   placeholder="🔍 Search accessories (e.g. Lift Basket, Magic Corner...)"
@@ -6435,14 +6921,7 @@ export default function QuotationModule({
                     ✕
                   </button>
                 </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1.5fr 1fr 1fr auto",
-                    gap: 10,
-                    alignItems: "center",
-                  }}
-                >
+                <div className="acc-gallery-custom-grid">
                   <div>
                     <label
                       style={{
@@ -6546,38 +7025,19 @@ export default function QuotationModule({
 
             {/* Selected Photos Tray with Quick Delete / Remove */}
             {modalSelectedItems.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "8px 12px",
-                  backgroundColor: "#fff5f5",
-                  border: "1px solid #fecdd3",
-                  borderRadius: 8,
-                  margin: "8px 0 10px 0",
-                  overflowX: "auto",
-                }}
-              >
+              <div className="acc-gallery-selected-tray">
                 <div
                   style={{
                     fontSize: 11,
                     fontWeight: 700,
                     color: "#7A131A",
                     whiteSpace: "nowrap",
+                    flexShrink: 0,
                   }}
                 >
                   Selected Photos ({modalSelectedItems.length}):
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 6,
-                    flex: 1,
-                    overflowX: "auto",
-                    padding: "2px 0",
-                  }}
-                >
+                <div className="acc-gallery-selected-chips">
                   {modalSelectedItems.map((item, idx) => (
                     <div
                       key={item.id || idx}
@@ -6593,7 +7053,7 @@ export default function QuotationModule({
                         flexShrink: 0,
                       }}
                     >
-                      <img
+                      <DriveImage
                         src={resolveAccessoryImageSrc(item.image)}
                         alt={item.name}
                         style={{
@@ -6649,14 +7109,17 @@ export default function QuotationModule({
                   type="button"
                   onClick={() => setModalSelectedItems([])}
                   style={{
-                    background: "none",
-                    border: "none",
+                    background: "#ffffff",
+                    border: "1px solid #fecdd3",
+                    borderRadius: 6,
                     color: "#dc2626",
                     fontSize: 11,
                     fontWeight: 700,
                     cursor: "pointer",
                     whiteSpace: "nowrap",
-                    padding: "2px 6px",
+                    padding: "4px 10px",
+                    flexShrink: 0,
+                    marginLeft: "auto",
                   }}
                   title="Remove all photos from selection"
                 >
@@ -6666,24 +7129,14 @@ export default function QuotationModule({
             )}
 
             {/* Gallery Grid */}
-            <div
-              style={{
-                flex: 1,
-                overflowY: "auto",
-                padding: "14px 2px",
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-                gap: 12,
-                maxHeight: "55vh",
-              }}
-            >
+            <div className="acc-gallery-grid">
               {/* "+ Add More" interactive card in grid when form is closed */}
               {!showAddCustomModalItem && (
                 <div
+                  className="acc-gallery-add-card"
                   onClick={() => setShowAddCustomModalItem(true)}
                   style={{
                     border: "2px dashed #7A131A",
-                    borderRadius: 8,
                     backgroundColor: "#fffafa",
                     cursor: "pointer",
                     display: "flex",
@@ -6691,7 +7144,6 @@ export default function QuotationModule({
                     alignItems: "center",
                     justifyContent: "center",
                     padding: 16,
-                    minHeight: 180,
                     textAlign: "center",
                     transition: "all 0.15s ease",
                   }}
@@ -6753,13 +7205,13 @@ export default function QuotationModule({
                   return (
                     <div
                       key={item.id}
+                      className="acc-gallery-card"
                       onClick={() => handleToggleModalItemSelect(item)}
                       style={{
                         position: "relative",
                         border: isSelected
                           ? "2px solid #7A131A"
                           : "1px solid #e2e8f0",
-                        borderRadius: 8,
                         backgroundColor: isSelected ? "#fff5f5" : "#ffffff",
                         cursor: "pointer",
                         display: "flex",
@@ -6767,7 +7219,7 @@ export default function QuotationModule({
                         overflow: "hidden",
                         transition: "all 0.15s ease",
                         boxShadow: isSelected
-                          ? "0 4px 6px -1px rgba(122, 19, 26, 0.2)"
+                          ? "0 4px 10px -2px rgba(122, 19, 26, 0.22)"
                           : "0 1px 3px rgba(0,0,0,0.05)",
                       }}
                       onMouseEnter={(e) => {
@@ -6839,24 +7291,17 @@ export default function QuotationModule({
                       </div>
 
                       {/* Image Thumbnail Container */}
-                      <div
-                        style={{
-                          height: 110,
-                          backgroundColor: "#f8fafc",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: 8,
-                          borderBottom: "1px solid #f1f5f9",
-                        }}
-                      >
-                        <img
-                          src={item.image}
+                      <div className="acc-gallery-thumb">
+                        <DriveImage
+                          src={resolveAccessoryImageSrc(item.image)}
                           alt={item.name}
                           style={{
+                            width: "100%",
+                            height: "100%",
                             maxHeight: "100%",
                             maxWidth: "100%",
                             objectFit: "contain",
+                            display: "block",
                           }}
                           loading="lazy"
                         />
@@ -6927,23 +7372,12 @@ export default function QuotationModule({
             </div>
 
             {/* Modal Footer with Multi-Select Actions */}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 10,
-                paddingTop: 12,
-                marginTop: 8,
-                borderTop: "1px solid #e2e8f0",
-              }}
-            >
-              <div style={{ fontSize: 11, color: "#64748b" }}>
+            <div className="acc-gallery-footer">
+              <div style={{ fontSize: 11, color: "#64748b", flex: "1 1 200px" }}>
                 💡 Select multiple photos at once. Click{" "}
                 <strong>Apply Selection</strong> to attach them to your item.
               </div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <div className="acc-gallery-footer-actions">
                 {modalSelectedItems.length === 0 &&
                   (accFormImages.length > 0 || accFormImage) && (
                     <button
@@ -7012,15 +7446,16 @@ export default function QuotationModule({
                       type="button"
                       onClick={handleApplyModalSelection}
                       style={{
-                        padding: "6px 16px",
-                        fontSize: 12,
+                        padding: "8px 18px",
+                        fontSize: 12.5,
                         fontWeight: 700,
                         borderRadius: 6,
                         border: "none",
                         backgroundColor: "#7A131A",
                         color: "#ffffff",
                         cursor: "pointer",
-                        boxShadow: "0 1px 2px rgba(122, 19, 26, 0.3)",
+                        whiteSpace: "nowrap",
+                        boxShadow: "0 2px 6px rgba(122, 19, 26, 0.35)",
                       }}
                     >
                       ✓ Apply Selection ({modalSelectedItems.length} photos)

@@ -47,7 +47,8 @@ export function ConfigProvider({ children }) {
     let socket;
     try {
       socket = io(SOCKET_URL, {
-        transports: ['websocket', 'polling'],
+        transports: ['polling', 'websocket'],
+        upgrade: true,
         reconnection: true,
         reconnectionDelay: 1000,
         reconnectionAttempts: 20,
@@ -108,6 +109,11 @@ export function ConfigProvider({ children }) {
       socket.on('attendance_changed', (data) => handleEntityChange({ entity: 'attendance', ...data }));
       socket.on('payroll_changed', (data) => handleEntityChange({ entity: 'payroll', ...data }));
       socket.on('salary_changed', (data) => handleEntityChange({ entity: 'salary', ...data }));
+      socket.on('transaction_changed', (data) => handleEntityChange({ entity: 'transaction', ...data }));
+      socket.on('advance_updated', (data) => handleEntityChange({ entity: 'advance', ...data }));
+      socket.on('transaction_created', (data) => handleEntityChange({ entity: 'transaction', ...data }));
+      socket.on('payroll_approved', (data) => handleEntityChange({ entity: 'payroll', ...data }));
+      socket.on('salary_paid', (data) => handleEntityChange({ entity: 'payroll', ...data }));
       socket.on('offer_letter_changed', (data) => handleEntityChange({ entity: 'offer_letter', ...data }));
       socket.on('employee_changed', (data) => handleEntityChange({ entity: 'employee', ...data }));
       socket.on('employee_updated', (data) => handleEntityChange({ entity: 'employee', ...data }));

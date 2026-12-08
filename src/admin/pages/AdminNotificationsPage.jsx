@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import AdminLayout from '../../layouts/AdminLayout';
-import api from '../../services/api';
+import { io } from 'socket.io-client';
+import AdminAppLayout from '../layouts/AdminAppLayout';
+import api, { SOCKET_URL } from '../../services/api';
 
 export default function AdminNotificationsPage() {
   const [notifications, setNotifications] = useState([]);
@@ -8,6 +9,18 @@ export default function AdminNotificationsPage() {
 
   useEffect(() => {
     fetchNotifications();
+    let socket;
+    try {
+      socket = io(SOCKET_URL, { autoConnect: true });
+      socket.on('notification:new', () => {
+        fetchNotifications();
+      });
+    } catch {
+      // Non-blocking
+    }
+    return () => {
+      if (socket) socket.disconnect();
+    };
   }, []);
 
   const fetchNotifications = async () => {
@@ -46,7 +59,7 @@ export default function AdminNotificationsPage() {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <AdminLayout title="Notifications Center">
+    <AdminAppLayout title="Notifications Center">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
           <h2 style={{ fontSize: 18, fontWeight: 800, color: '#0F172A', margin: 0 }}>System Notifications</h2>
@@ -92,7 +105,7 @@ export default function AdminNotificationsPage() {
           </div>
         )}
       </div>
-    </AdminLayout>
+    </AdminAppLayout>
   );
 }
 

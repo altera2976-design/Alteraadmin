@@ -65,8 +65,8 @@ export default function AdminDashboardPage() {
 
     // 2. Process Attendance Records
     if (attResult.status === 'fulfilled') {
-      const attList = attResult.value.data?.records || attResult.value.data?.data || attResult.value.data || [];
-      setTodayAttendance(Array.isArray(attList) ? attList.slice(0, 8) : []);
+      const attList = attResult.value.data?.list || attResult.value.data?.records || attResult.value.data?.data || attResult.value.data || [];
+      setTodayAttendance(Array.isArray(attList) ? attList.filter((r) => r.status !== 'NOT MARKED').slice(0, 8) : []);
     } else {
       setTodayAttendance([]);
     }
@@ -130,11 +130,13 @@ export default function AdminDashboardPage() {
   }
 
   // Calculated Metrics
-  const totalEmp = stats?.employees || stats?.totalEmployees || 0;
-  const presentToday = stats?.todayPresent || stats?.todayAttendance || 0;
-  const lateToday = stats?.todayLate || 0;
-  const absentToday = stats?.todayAbsent || Math.max(0, totalEmp - presentToday);
-  const attendancePct = stats?.attendancePercentage || (totalEmp > 0 ? ((presentToday / totalEmp) * 100).toFixed(1) : 0);
+  const totalEmp = stats?.employees ?? stats?.totalEmployees ?? 0;
+  const presentToday = stats?.todayPresent ?? 0;
+  const lateToday = stats?.todayLate ?? 0;
+  const halfDayToday = stats?.todayHalfDay ?? 0;
+  const notMarkedToday = stats?.todayNotMarked ?? 0;
+  const absentToday = stats?.todayAbsent ?? Math.max(0, totalEmp - (presentToday + lateToday + halfDayToday));
+  const attendancePct = stats?.attendancePercentage ?? (totalEmp > 0 ? Number((((presentToday + lateToday + halfDayToday) / totalEmp) * 100).toFixed(1)) : 0);
   const totalPayroll = stats?.totalPayrollAmount || 0;
   const totalLeads = stats?.totalLeads || 0;
   const pendingQuotations = stats?.pendingQuotations || 0;
@@ -231,9 +233,10 @@ export default function AdminDashboardPage() {
           )}
           {hasPerm('attendance') && (
             <>
-              <Card title="Present Today" value={presentToday} color="#7A131A" badge="Checked In" />
-              <Card title="Absent Today" value={absentToday} color="#EF4444" badge="Not In Office" />
+              <Card title="Present Today" value={presentToday} color="#16A34A" badge="On Time" />
               <Card title="Late Today" value={lateToday} color="#F59E0B" badge="Late Check-in" />
+              <Card title="Half Day" value={halfDayToday} color="#0284C7" badge="Half Day" />
+              <Card title="Absent / Unmarked" value={absentToday} color="#EF4444" badge={`Not Marked: ${notMarkedToday}`} />
               <Card title="Attendance %" value={`${attendancePct}%`} color="#8B5CF6" badge="Today Ratio" />
             </>
           )}
@@ -274,19 +277,18 @@ export default function AdminDashboardPage() {
                 </div>
                 <div style={styles.barContainer}>
                   {[
-                    { day: 'Mon', val: Math.min(100, (attendancePct * 0.95).toFixed(0)) },
-                    { day: 'Tue', val: Math.min(100, (attendancePct * 0.98).toFixed(0)) },
-                    { day: 'Wed', val: Math.min(100, (attendancePct * 1.02).toFixed(0)) },
-                    { day: 'Thu', val: Math.min(100, (attendancePct * 0.97).toFixed(0)) },
-                    { day: 'Fri', val: attendancePct },
-                    { day: 'Sat', val: Math.min(100, (attendancePct * 0.75).toFixed(0)) },
+                    { day: 'Present', val: totalEmp > 0 ? Math.round((presentToday / totalEmp) * 100) : 0, count: presentToday, color: '#16A34A' },
+                    { day: 'Late', val: totalEmp > 0 ? Math.round((lateToday / totalEmp) * 100) : 0, count: lateToday, color: '#F59E0B' },
+                    { day: 'Half Day', val: totalEmp > 0 ? Math.round((halfDayToday / totalEmp) * 100) : 0, count: halfDayToday, color: '#0284C7' },
+                    { day: 'Absent', val: totalEmp > 0 ? Math.round(((stats?.todayExplicitAbsent || 0) / totalEmp) * 100) : 0, count: stats?.todayExplicitAbsent || 0, color: '#EF4444' },
+                    { day: 'Not Marked', val: totalEmp > 0 ? Math.round((notMarkedToday / totalEmp) * 100) : 0, count: notMarkedToday, color: '#94A3B8' },
                   ].map((bar, i) => (
                     <div key={i} style={styles.barCol}>
                       <div style={styles.barTrack}>
-                        <div style={{ ...styles.barFill, height: `${bar.val}%`, background: i === 4 ? '#7A131A' : '#94A3B8' }} />
+                        <div style={{ ...styles.barFill, height: `${bar.val}%`, background: bar.color }} />
                       </div>
                       <span style={styles.barLabel}>{bar.day}</span>
-                      <span style={styles.barVal}>{bar.val}%</span>
+                      <span style={styles.barVal}>{bar.count} ({bar.val}%)</span>
                     </div>
                   ))}
                 </div>
@@ -364,10 +366,10 @@ export default function AdminDashboardPage() {
                     {todayAttendance.map((rec, i) => (
                       <tr key={rec._id || i} style={styles.tr}>
                         <td style={{ ...styles.td, fontWeight: 600, color: '#0F172A' }}>
-                          {rec.employeeName || rec.user?.name || 'Employee'}
+                          {rec.name || rec.employeeName || rec.user?.name || 'Employee'}
                         </td>
-                        <td style={styles.td}>{rec.checkInTime || rec.inTime || '—'}</td>
-                        <td style={styles.td}>{rec.checkOutTime || rec.outTime || '—'}</td>
+                        <td style={styles.td}>{rec.checkInTime ? new Date(rec.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (rec.inTime || '—')}</td>
+                        <td style={styles.td}>{rec.checkOutTime ? new Date(rec.checkOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (rec.outTime || '—')}</td>
                         <td style={styles.td}>
                           <span
                             style={{

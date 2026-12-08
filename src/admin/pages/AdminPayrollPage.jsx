@@ -35,7 +35,7 @@ export default function AdminPayrollPage({ activeTab = 'overview', payrollId = n
     setLoading(true);
     try {
       const res = await api.get(`/payroll?month=${selectedMonth}`);
-      const list = res.data?.payrolls || res.data?.data || res.data || [];
+      const list = res.data?.payroll || res.data?.payrolls || res.data?.data || res.data || [];
       setPayrolls(Array.isArray(list) ? list : []);
     } catch (err) {
       console.error('Error loading payrolls:', err);
@@ -58,7 +58,7 @@ export default function AdminPayrollPage({ activeTab = 'overview', payrollId = n
         deductions: Number(deduction),
       };
 
-      const res = await api.post('/payroll/calculate', payload);
+      const res = await api.get(`/payroll/calculate?month=${encodeURIComponent(selectedMonth)}&recalculate=true`);
       setCalcMessage({ type: 'success', text: res.data?.message || 'Payroll calculated and updated successfully!' });
       fetchPayrolls();
     } catch (err) {
@@ -196,17 +196,26 @@ export default function AdminPayrollPage({ activeTab = 'overview', payrollId = n
                     </tr>
                   </thead>
                   <tbody>
-                    {payrolls.map((p, i) => (
+                    {payrolls.map((p, i) => {
+                      const empName = p.employeeName || p.userId?.name || p.user?.name || 'Employee';
+                      const empCode = p.employeeId || p.userId?.employeeId || p.user?.employeeId || 'EMP-N/A';
+                      const baseSalary = Number(p.baseSalary ?? p.earnings?.basic ?? p.userId?.salary ?? 0);
+                      const presentDays = Number(p.presentDays ?? p.attendanceSummary?.presentDays ?? 0);
+                      const workingDays = Number(p.workingDays ?? p.attendanceSummary?.workingDaysInMonth ?? 30);
+                      const bonus = Number(p.bonus ?? p.earnings?.bonus ?? 0);
+                      const deductions = Number(p.deductions?.totalDeductions ?? (typeof p.deductions === 'number' ? p.deductions : 0));
+                      const netSalary = Number(p.netSalary ?? p.totalSalary ?? 0);
+                      return (
                       <tr key={p._id || i} style={styles.tr}>
                         <td style={{ ...styles.td, fontWeight: 700, color: '#0F172A' }}>
-                          <div>{p.employeeName || p.user?.name || 'Employee'}</div>
-                          <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{p.employeeId || p.user?.employeeId || 'EMP-N/A'}</div>
+                          <div>{empName}</div>
+                          <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{empCode}</div>
                         </td>
-                        <td style={styles.td}>₹{(p.baseSalary || 0).toLocaleString('en-IN')}</td>
-                        <td style={styles.td}>{p.presentDays || 0} / {p.workingDays || 30} days</td>
-                        <td style={{ ...styles.td, color: '#7A131A', fontWeight: 600 }}>+₹{(p.bonus || 0).toLocaleString('en-IN')}</td>
-                        <td style={{ ...styles.td, color: '#EF4444', fontWeight: 600 }}>-₹{(p.deductions || 0).toLocaleString('en-IN')}</td>
-                        <td style={{ ...styles.td, fontWeight: 800, color: '#C8102E' }}>₹{(p.netSalary || p.totalSalary || 0).toLocaleString('en-IN')}</td>
+                        <td style={styles.td}>₹{baseSalary.toLocaleString('en-IN')}</td>
+                        <td style={styles.td}>{presentDays} / {workingDays} days</td>
+                        <td style={{ ...styles.td, color: '#7A131A', fontWeight: 600 }}>+₹{bonus.toLocaleString('en-IN')}</td>
+                        <td style={{ ...styles.td, color: '#EF4444', fontWeight: 600 }}>-₹{deductions.toLocaleString('en-IN')}</td>
+                        <td style={{ ...styles.td, fontWeight: 800, color: '#C8102E' }}>₹{netSalary.toLocaleString('en-IN')}</td>
                         <td style={styles.td}>
                           <span style={{ padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#DCFCE7', color: '#15803D' }}>
                             {p.status || 'GENERATED'}
@@ -218,7 +227,8 @@ export default function AdminPayrollPage({ activeTab = 'overview', payrollId = n
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

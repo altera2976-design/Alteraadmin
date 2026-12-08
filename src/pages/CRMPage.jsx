@@ -4,6 +4,7 @@ import AdminLayout from '../layouts/AdminLayout';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import api, { SOCKET_URL } from '../services/api';
+import { openDriveFileAuthenticated } from '../services/pdfHtmlRenderer';
 
 export default function CRMPage() {
   const { user, isSuperAdmin } = useAuth();
@@ -100,7 +101,10 @@ export default function CRMPage() {
   const [showAddFollowUpModal, setShowAddFollowUpModal] = useState(false);
   const [showAddConsultationModal, setShowAddConsultationModal] = useState(false);
   const [showConvertModal, setShowConvertModal] = useState(false);
+  const [showLeadFilesModal, setShowLeadFilesModal] = useState(false);
   const [selectedLead, setSelectedLead] = useState(null);
+  const [leadFilesSubmitting, setLeadFilesSubmitting] = useState(false);
+  const [newLeadFiles, setNewLeadFiles] = useState([]);
 
   // Form states
   const [leadForm, setLeadForm] = useState({
@@ -189,9 +193,20 @@ export default function CRMPage() {
   const handleCreateLead = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/crm/leads', leadForm);
+      if (newLeadFiles.length > 0) {
+        const form = new FormData();
+        form.append('data', JSON.stringify(leadForm));
+        newLeadFiles.forEach((f) => form.append('attachments', f));
+        await api.post('/crm/leads', form, {
+          timeout: 600000,
+          headers: { 'Content-Type': undefined },
+        });
+      } else {
+        await api.post('/crm/leads', leadForm);
+      }
       setSuccess('Lead created successfully!');
       setShowAddLeadModal(false);
+      setNewLeadFiles([]);
       setLeadForm({
         name: '',
         phone: '',
@@ -206,6 +221,41 @@ export default function CRMPage() {
       fetchCRMData();
     } catch (err) {
       setError(err?.response?.data?.message || 'Failed to create lead.');
+    }
+  };
+
+  const handleUploadMoreLeadFiles = async (fileList) => {
+    if (!selectedLead || !fileList || fileList.length === 0) return;
+    setLeadFilesSubmitting(true);
+    try {
+      const form = new FormData();
+      Array.from(fileList).forEach((f) => form.append('attachments', f));
+      const res = await api.post(`/crm/leads/${selectedLead._id}/attachments`, form, {
+        timeout: 600000,
+        headers: { 'Content-Type': undefined },
+      });
+      if (res.data?.data) {
+        setSelectedLead(res.data.data);
+      }
+      setSuccess('Files uploaded to Google Drive (CRM Files)!');
+      fetchCRMData(false);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to upload CRM files.');
+    } finally {
+      setLeadFilesSubmitting(false);
+    }
+  };
+
+  const handleDeleteLeadFile = async (attachmentId) => {
+    if (!selectedLead) return;
+    try {
+      const res = await api.delete(`/crm/leads/${selectedLead._id}/attachments/${attachmentId}`);
+      if (res.data?.data) {
+        setSelectedLead(res.data.data);
+      }
+      fetchCRMData(false);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to delete CRM file.');
     }
   };
 
@@ -584,6 +634,17 @@ export default function CRMPage() {
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
+                            <button
+                              className="btn btn-secondary"
+                              style={styles.actionBtnIcon}
+                              onClick={() => {
+                                setSelectedLead(lead);
+                                setShowLeadFilesModal(true);
+                              }}
+                              title="CRM Files / Floor Plans / Site Docs"
+                            >
+                              📁 {Array.isArray(lead.attachments) && lead.attachments.length > 0 ? lead.attachments.length : ''}
+                            </button>
                             {lead.status !== 'Converted' && canEditLead && (
                               <button
                                 className="btn btn-primary"
@@ -1067,6 +1128,21 @@ export default function CRMPage() {
                 />
               </div>
 
+              <div>
+                <label className="form-label">CRM Files / Floor Plans / Client Documents (Google Drive)</label>
+                <input
+                  type="file"
+                  multiple
+                  className="form-input"
+                  onChange={(e) => setNewLeadFiles(Array.from(e.target.files || []))}
+                />
+                {newLeadFiles.length > 0 && (
+                  <div style={{ fontSize: 12, color: '#15803D', marginTop: 4 }}>
+                    ✅ {newLeadFiles.length} file(s) ready to upload to Drive (CRM Files)
+                  </div>
+                )}
+              </div>
+
               <div style={styles.modalActions}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowAddLeadModal(false)}>
                   Cancel
@@ -1076,6 +1152,97 @@ export default function CRMPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: LEAD CRM FILES ─────────────────────────────── */}
+      {showLeadFilesModal && selectedLead && (
+        <div style={styles.modalBackdrop}>
+          <div style={styles.modalCard}>
+            <div style={styles.modalHeader}>
+              <div>
+                <span style={styles.modalSub}>GOOGLE DRIVE • CRM FILES</span>
+                <h3 style={styles.modalTitle}>Files for {selectedLead.name} ({selectedLead.leadNumber})</h3>
+              </div>
+              <button onClick={() => setShowLeadFilesModal(false)} style={styles.closeBtn}>✕</button>
+            </div>
+
+            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {canEditLead && (
+                <div style={{ padding: 12, borderRadius: 8, background: '#F8FAFC', border: '1px dashed #CBD5E1' }}>
+                  <label className="form-label" style={{ marginBottom: 6 }}>
+                    ☁️ Upload Floor Plan / Measurements / BOQ / Client Photos (up to 100MB/file)
+                  </label>
+                  <input
+                    type="file"
+                    multiple
+                    disabled={leadFilesSubmitting}
+                    onChange={(e) => {
+                      handleUploadMoreLeadFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  {leadFilesSubmitting && <div style={{ fontSize: 12, color: '#9F0B22', marginTop: 6 }}>Uploading to Google Drive (CRM Files)...</div>}
+                </div>
+              )}
+
+              {(!selectedLead.attachments || selectedLead.attachments.length === 0) ? (
+                <div style={{ padding: 24, textAlign: 'center', color: '#64748B', fontSize: 13 }}>
+                  No CRM files uploaded for this lead yet.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+                  {selectedLead.attachments.map((att) => (
+                    <div
+                      key={att._id || att.driveFileId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                        background: '#FFFFFF',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          📄 {att.originalName || att.fileName}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#64748B' }}>
+                          {att.fileSize ? `${(att.fileSize / 1024).toFixed(1)} KB • ` : ''}Stored in Drive: {att.folderType || 'CRM Files'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openDriveFileAuthenticated({
+                            url: att.fileUrl || att.driveUrl,
+                            driveFileId: att.driveFileId,
+                            fileName: att.originalName || att.fileName,
+                          })}
+                        >
+                          View ↗
+                        </button>
+                        {canEditLead && att._id && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ color: '#DC2626' }}
+                            onClick={() => handleDeleteLeadFile(att._id)}
+                          >
+                            🗑️
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

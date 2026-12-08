@@ -1,13 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import AdminAppLayout from '../layouts/AdminAppLayout';
-import api from '../../services/api';
+import AttendanceDeleteConfirmModal from '../../components/AttendanceDeleteConfirmModal';
+import ManualAttendanceModal, { AttendanceSourceBadge } from '../../components/ManualAttendanceModal';
+import { useAuth } from '../../context/AuthContext';
+import api, { SOCKET_URL } from '../../services/api';
 
 export default function AdminAttendancePage({ activeTab = 'daily', employeeId = null }) {
   const navigate = useNavigate();
+  const { user, isSuperAdmin } = useAuth();
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState({ message: '', type: '' });
 
   // Filters
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -15,14 +21,36 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
   const [selectedEmployee, setSelectedEmployee] = useState(employeeId || 'ALL');
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // Delete modal state
+  const [deleteModal, setDeleteModal] = useState({
+    isOpen: false,
+    item: null,
+    reason: '',
+    loading: false,
+  });
+
+  // Manual attendance modal state
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+
+  const attPerm = user?.permissions?.attendance;
+  const canDeleteAttendance =
+    isSuperAdmin ||
+    user?.role === 'SUPER_ADMIN' ||
+    (user?.isAdminPanelEnabled === true && (attPerm === true || attPerm?.delete === true));
+  const canCreateAttendance =
+    isSuperAdmin ||
+    user?.role === 'SUPER_ADMIN' ||
+    (user?.isAdminPanelEnabled === true && (attPerm === true || attPerm?.create === true));
+  const canEditAttendance =
+    isSuperAdmin ||
+    user?.role === 'SUPER_ADMIN' ||
+    (user?.isAdminPanelEnabled === true && (attPerm === true || attPerm?.edit === true));
 
   useEffect(() => {
     fetchEmployees();
   }, []);
-
-  useEffect(() => {
-    fetchAttendanceData();
-  }, [selectedDate, selectedMonth, selectedEmployee, activeTab]);
 
   const fetchEmployees = async () => {
     try {
@@ -33,7 +61,7 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
     }
   };
 
-  const fetchAttendanceData = async () => {
+  const fetchAttendanceData = useCallback(async () => {
     setLoading(true);
     try {
       let queryUrl = '/attendance';
@@ -41,9 +69,7 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
         queryUrl = `/attendance/admin/daily-list?date=${selectedDate}`;
       } else if (activeTab === 'employee' && selectedEmployee !== 'ALL') {
         queryUrl = `/attendance/monthly?month=${selectedMonth}&userId=${selectedEmployee}`;
-      } else if (activeTab === 'employee') {
-        queryUrl = `/attendance/monthly?month=${selectedMonth}`;
-      } else if (activeTab === 'reports') {
+      } else if (activeTab === 'employee' || activeTab === 'reports') {
         queryUrl = `/attendance/monthly?month=${selectedMonth}`;
       }
 
@@ -56,54 +82,130 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
     } finally {
       setLoading(false);
     }
+  }, [selectedDate, selectedMonth, selectedEmployee, activeTab]);
+
+  useEffect(() => {
+    fetchAttendanceData();
+  }, [fetchAttendanceData]);
+
+  useEffect(() => {
+    let socket;
+    try {
+      socket = io(SOCKET_URL, { autoConnect: true });
+      socket.on('attendance_updated', () => {
+        fetchAttendanceData();
+      });
+    } catch {
+      // Non-blocking
+    }
+    return () => {
+      if (socket) socket.disconnect();
+    };
+  }, [fetchAttendanceData]);
+
+  const handleConfirmDelete = async () => {
+    if (deleteModal.loading || !canDeleteAttendance) return;
+    const item = deleteModal.item;
+    const recordId = item?.attendanceId || (item?.userId ? item?._id : null);
+    if (!recordId) return;
+
+    setDeleteModal((prev) => ({ ...prev, loading: true }));
+    try {
+      const res = await api.delete(`/attendance/${recordId}`, {
+        data: { reason: (deleteModal.reason || '').trim() },
+      });
+      if (res.data?.success) {
+        setDeleteModal({ isOpen: false, item: null, reason: '', loading: false });
+        setToast({ message: res.data?.message || 'Attendance record deleted successfully.', type: 'success' });
+        await fetchAttendanceData();
+        setTimeout(() => setToast({ message: '', type: '' }), 3500);
+      }
+    } catch (err) {
+      setToast({
+        message: err?.response?.data?.message || 'Failed to delete attendance record.',
+        type: 'error',
+      });
+      setDeleteModal((prev) => ({ ...prev, loading: false }));
+      setTimeout(() => setToast({ message: '', type: '' }), 4000);
+    }
   };
 
-  // Filtered records
+  // Filtered records (preserve all existing filters + search)
   const filtered = attendanceRecords.filter((rec) => {
-    const matchEmp = selectedEmployee === 'ALL' || rec.userId === selectedEmployee || rec.employeeId === selectedEmployee || rec.user?._id === selectedEmployee;
-    const matchDept = selectedDept === 'ALL' || rec.department === selectedDept || rec.user?.department === selectedDept;
+    const recEmpId = typeof rec.userId === 'object' ? rec.userId?._id : rec.userId;
+    const recName = rec.name || rec.employeeName || rec.userId?.name || rec.user?.name || '';
+    const recCode = rec.employeeId || rec.userId?.employeeId || rec.user?.employeeId || '';
+    const recDept = rec.department || rec.userId?.department || rec.user?.department || '';
+
+    const matchSearch =
+      searchTerm.trim() === '' ||
+      recName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(recCode).toLowerCase().includes(searchTerm.toLowerCase());
+    const matchEmp =
+      selectedEmployee === 'ALL' ||
+      recEmpId === selectedEmployee ||
+      rec._id === selectedEmployee ||
+      rec.employeeId === selectedEmployee ||
+      rec.user?._id === selectedEmployee;
+    const matchDept = selectedDept === 'ALL' || recDept === selectedDept;
     const matchStatus = statusFilter === 'ALL' || rec.status === statusFilter;
-    return matchEmp && matchDept && matchStatus;
+    return matchSearch && matchEmp && matchDept && matchStatus;
   });
 
   const presentCount = filtered.filter((r) => r.status === 'PRESENT').length;
   const lateCount = filtered.filter((r) => r.status === 'LATE' || r.isLate).length;
-  const absentCount = filtered.filter((r) => r.status === 'ABSENT').length;
+  const halfDayCount = filtered.filter((r) => r.status === 'HALF_DAY').length;
+  const leaveCount = filtered.filter((r) => r.status === 'LEAVE').length;
+  const absentCount = filtered.filter((r) => r.status === 'ABSENT' || r.status === 'NOT MARKED').length;
   const totalCount = filtered.length || 1;
-  const attendanceRatio = ((presentCount + lateCount) / totalCount * 100).toFixed(1);
+  const attendanceRatio = (((presentCount + lateCount + halfDayCount * 0.5) / totalCount) * 100).toFixed(1);
 
   const departments = ['ALL', ...new Set(employees.map((e) => e.department).filter(Boolean))];
 
   return (
     <AdminAppLayout title="Attendance & Timesheet Management">
-      {/* Navigation Tabs */}
-      <div style={styles.tabHeader}>
-        <button
-          onClick={() => navigate('/admin/attendance/daily')}
-          style={{ ...styles.tabBtn, ...(activeTab === 'daily' ? styles.tabBtnActive : {}) }}
-        >
-          📅 Daily Attendance
-        </button>
-        <button
-          onClick={() => navigate('/admin/attendance/employee/all')}
-          style={{ ...styles.tabBtn, ...(activeTab === 'employee' ? styles.tabBtnActive : {}) }}
-        >
-          👤 Employee-wise History
-        </button>
-        <button
-          onClick={() => navigate('/admin/attendance/reports')}
-          style={{ ...styles.tabBtn, ...(activeTab === 'reports' ? styles.tabBtnActive : {}) }}
-        >
-          📊 Monthly Attendance Reports
-        </button>
+      {/* Navigation Tabs & Manual Attendance Trigger */}
+      <div style={{ ...styles.tabHeader, justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            onClick={() => navigate('/admin/attendance/daily')}
+            style={{ ...styles.tabBtn, ...(activeTab === 'daily' ? styles.tabBtnActive : {}) }}
+          >
+            📅 Daily Attendance
+          </button>
+          <button
+            onClick={() => navigate('/admin/attendance/employee/all')}
+            style={{ ...styles.tabBtn, ...(activeTab === 'employee' ? styles.tabBtnActive : {}) }}
+          >
+            👤 Employee-wise History
+          </button>
+          <button
+            onClick={() => navigate('/admin/attendance/reports')}
+            style={{ ...styles.tabBtn, ...(activeTab === 'reports' ? styles.tabBtnActive : {}) }}
+          >
+            📊 Monthly Attendance Reports
+          </button>
+        </div>
+        {canCreateAttendance && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setManualModalOpen(true)}
+            style={{ padding: '10px 16px', borderRadius: 8, fontWeight: 700, fontSize: 13 }}
+          >
+            ➕ Manual Attendance
+          </button>
+        )}
       </div>
 
       {/* Summary KPI Strip */}
       <div style={styles.summaryStrip}>
         <SummaryBox label="Total Records" val={filtered.length} color="#7A131A" />
-        <SummaryBox label="Present" val={presentCount} color="#7A131A" />
+        <SummaryBox label="Present" val={presentCount} color="#15803D" />
         <SummaryBox label="Late" val={lateCount} color="#F59E0B" />
-        <SummaryBox label="Absent" val={absentCount} color="#EF4444" />
+        <SummaryBox label="Half Day" val={halfDayCount} color="#7C3AED" />
+        <SummaryBox label="Leave" val={leaveCount} color="#2563EB" />
+        <SummaryBox label="Absent / Unmarked" val={absentCount} color="#EF4444" />
         <SummaryBox label="Attendance %" val={`${attendanceRatio}%`} color="#8B5CF6" />
       </div>
 
@@ -143,11 +245,23 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
         </div>
 
         <div style={styles.fieldGroup}>
+          <label style={styles.filterLabel}>Search</label>
+          <input
+            type="text"
+            placeholder="Name or ID..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            style={styles.filterInput}
+          />
+        </div>
+
+        <div style={styles.fieldGroup}>
           <label style={styles.filterLabel}>Status</label>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={styles.filterSelect}>
             <option value="ALL">All Statuses</option>
             <option value="PRESENT">PRESENT</option>
             <option value="LATE">LATE</option>
+            <option value="HALF_DAY">HALF_DAY</option>
             <option value="ABSENT">ABSENT</option>
             <option value="LEAVE">LEAVE</option>
           </select>
@@ -172,27 +286,36 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
                   <th style={styles.th}>Working Hours</th>
                   <th style={styles.th}>Verification</th>
                   <th style={styles.th}>Status</th>
+                  <th style={styles.th}>Source</th>
+                  {canDeleteAttendance && <th style={{ ...styles.th, textAlign: 'right' }}>Action</th>}
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((rec, i) => (
-                  <tr key={rec._id || i} style={styles.tr}>
+                {filtered.map((rec, i) => {
+                  const recordId = rec.attendanceId || (rec.userId ? rec._id : null);
+                  const displayName = rec.name || rec.employeeName || rec.userId?.name || rec.user?.name || 'Employee';
+                  const displayCode = rec.employeeId || rec.userId?.employeeId || rec.user?.employeeId || 'EMP-N/A';
+                  const displayDate = rec.date || (activeTab === 'daily' ? selectedDate : new Date(rec.createdAt || Date.now()).toISOString().split('T')[0]);
+                  const checkInFormatted = rec.checkInTime ? new Date(rec.checkInTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : (rec.inTime || '—');
+                  const checkOutFormatted = rec.checkOutTime ? new Date(rec.checkOutTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : (rec.outTime || '—');
+                  return (
+                  <tr key={recordId || rec._id || i} style={styles.tr}>
                     <td style={{ ...styles.td, fontWeight: 600, color: '#0F172A' }}>
-                      {rec.date || new Date(rec.createdAt || Date.now()).toISOString().split('T')[0]}
+                      {displayDate}
                     </td>
                     <td style={{ ...styles.td, fontWeight: 700, color: '#0F172A' }}>
-                      <div>{rec.employeeName || rec.user?.name || 'Employee'}</div>
-                      <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{rec.employeeId || rec.user?.employeeId || 'EMP-N/A'}</div>
+                      <div>{displayName}</div>
+                      <div style={{ fontSize: 11, color: '#64748B', fontWeight: 400 }}>{displayCode}</div>
                     </td>
-                    <td style={styles.td}>{rec.checkInTime || rec.inTime || '—'}</td>
-                    <td style={styles.td}>{rec.checkOutTime || rec.outTime || '—'}</td>
-                    <td style={styles.td}>{rec.workingHours || rec.totalHours || '8.0'} hrs</td>
+                    <td style={styles.td}>{checkInFormatted}</td>
+                    <td style={styles.td}>{checkOutFormatted}</td>
+                    <td style={styles.td}>{rec.totalHours ?? rec.workingHours ?? 0} hrs</td>
                     <td style={styles.td}>
                       <div style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}>
                         {rec.qrVerified && <span title="QR Attendance Verified">📷 QR</span>}
-                        {rec.selfieUrl && <span title="Selfie Photo Captured">🤳 Selfie</span>}
-                        {rec.location && <span title="GPS Location Verified">📍 GPS</span>}
-                        {!rec.qrVerified && !rec.selfieUrl && !rec.location && <span style={{ color: '#94A3B8' }}>App Auto</span>}
+                        {(rec.selfieUrl || rec.checkInSelfie) && <span title="Selfie Photo Captured">🤳 Selfie</span>}
+                        {(rec.location || rec.checkInLocation) && <span title="GPS Location Verified">📍 GPS</span>}
+                        {!rec.qrVerified && !rec.selfieUrl && !rec.checkInSelfie && !rec.location && !rec.checkInLocation && <span style={{ color: '#94A3B8' }}>App Auto</span>}
                       </div>
                     </td>
                     <td style={styles.td}>
@@ -201,19 +324,134 @@ export default function AdminAttendancePage({ activeTab = 'daily', employeeId = 
                         borderRadius: 6,
                         fontSize: 11,
                         fontWeight: 700,
-                        background: rec.status === 'PRESENT' ? '#DCFCE7' : rec.status === 'LATE' ? '#FEF3C7' : '#FEE2E2',
-                        color: rec.status === 'PRESENT' ? '#15803D' : rec.status === 'LATE' ? '#B45309' : '#B91C1C'
+                        background: rec.status === 'PRESENT' ? '#DCFCE7' : rec.status === 'LATE' ? '#FEF3C7' : rec.status === 'HALF_DAY' ? '#EDE9FE' : rec.status === 'NOT MARKED' ? '#F1F5F9' : '#FEE2E2',
+                        color: rec.status === 'PRESENT' ? '#15803D' : rec.status === 'LATE' ? '#B45309' : rec.status === 'HALF_DAY' ? '#6D28D9' : rec.status === 'NOT MARKED' ? '#475569' : '#B91C1C'
                       }}>
                         {rec.status || 'PRESENT'}
+                        {rec.status === 'LEAVE' && rec.leaveType ? ` (${rec.leaveType})` : ''}
                       </span>
+                      {rec.reviewNotes && (
+                        <div style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>{rec.reviewNotes}</div>
+                      )}
                     </td>
+                    <td style={styles.td}>
+                      <AttendanceSourceBadge
+                        sourceLabel={rec.sourceLabel || (rec.attendanceId || rec.userId ? (rec.isManual ? 'Marked by Admin' : 'Self Attendance') : null)}
+                        markedByName={rec.markedByName}
+                        updatedByName={rec.updatedByName}
+                        updatedAt={rec.updatedAt}
+                      />
+                    </td>
+                    {(canEditAttendance || canDeleteAttendance) && (
+                      <td style={{ ...styles.td, textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          {canEditAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => setManualModalOpen(true)}
+                              title="Edit / Mark Attendance"
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #CBD5E1',
+                                background: '#FFFFFF',
+                                color: '#0F172A',
+                                fontWeight: 600,
+                                fontSize: 12,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ✏️ Edit
+                            </button>
+                          )}
+                          {canDeleteAttendance && recordId ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteModal({
+                                  isOpen: true,
+                                  item: {
+                                    ...rec,
+                                    name: displayName,
+                                    employeeId: displayCode,
+                                    date: displayDate,
+                                  },
+                                  reason: '',
+                                  loading: false,
+                                })
+                              }
+                              title="Delete Attendance Record"
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #FECACA',
+                                background: '#FEF2F2',
+                                color: '#DC2626',
+                                fontWeight: 600,
+                                fontSize: 12,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              🗑️ Delete
+                            </button>
+                          ) : !canEditAttendance ? (
+                            <span style={{ color: '#94A3B8', fontSize: 12 }}>—</span>
+                          ) : null}
+                        </div>
+                      </td>
+                    )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      <ManualAttendanceModal
+        isOpen={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        employees={employees}
+        initialDate={selectedDate}
+        canEditExisting={canEditAttendance}
+        onSaved={(res) => {
+          setToast({ message: res?.message || 'Manual attendance saved!', type: 'success' });
+          fetchAttendanceData();
+          setTimeout(() => setToast({ message: '', type: '' }), 3500);
+        }}
+      />
+
+      <AttendanceDeleteConfirmModal
+        isOpen={deleteModal.isOpen}
+        item={deleteModal.item}
+        fallbackDate={selectedDate}
+        reason={deleteModal.reason}
+        onReasonChange={(reason) => setDeleteModal((prev) => ({ ...prev, reason }))}
+        loading={deleteModal.loading}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteModal({ isOpen: false, item: null, reason: '', loading: false })}
+      />
+
+      {toast.message && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            right: 24,
+            padding: '12px 18px',
+            borderRadius: 8,
+            background: toast.type === 'error' ? '#EF4444' : '#10B981',
+            color: '#FFFFFF',
+            fontWeight: 600,
+            fontSize: 13,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.2)',
+            zIndex: 99999,
+          }}
+        >
+          {toast.message}
+        </div>
+      )}
     </AdminAppLayout>
   );
 }

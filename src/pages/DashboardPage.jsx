@@ -232,15 +232,17 @@ export default function DashboardPage() {
                   borderRadius: 10,
                 }}
               >
-                <div style={styles.kpiLabel}>Team & Staff</div>
+                <div style={styles.kpiLabel}>Team &amp; Staff</div>
                 <div style={styles.kpiVal}>{stats.employees || 0}</div>
                 <div style={styles.kpiSub}>
-                  Today's Attendance:{" "}
-                  <strong style={{ color: "#0f172a" }}>
-                    {stats.todayAttendance?.totalCheckedIn ||
-                      stats.todayAttendance ||
-                      0}
-                  </strong>
+                  Present:{" "}
+                  <strong style={{ color: "#15803D" }}>{stats.todayPresent ?? 0}</strong>
+                  {" • "}Late:{" "}
+                  <strong style={{ color: "#D97706" }}>{stats.todayLate ?? 0}</strong>
+                  {" • "}Half Day:{" "}
+                  <strong style={{ color: "#0284C7" }}>{stats.todayHalfDay ?? 0}</strong>
+                  {" • "}Not Marked:{" "}
+                  <strong style={{ color: "#DC2626" }}>{stats.todayNotMarked ?? stats.todayAbsent ?? 0}</strong>
                 </div>
               </div>
             )}

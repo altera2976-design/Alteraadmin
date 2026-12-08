@@ -1,6 +1,14 @@
 import { useState, useEffect } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import LoadingSpinner from '../components/LoadingSpinner';
+import DriveImage from '../components/DriveImage';
+import {
+  ProjectOverviewTab,
+  ProjectTeamTab,
+  ProjectPhotosFilesTabs,
+  ProjectIssuesTimelineAttendanceTabs,
+  PROJECT_TYPES,
+} from '../components/ProjectWorkspaceTabs';
 import api from '../services/api';
 
 export default function ProjectsManagementPage() {
@@ -12,7 +20,7 @@ export default function ProjectsManagementPage() {
   const [success, setSuccess] = useState('');
 
   // Sub-tabs for selected project
-  const [projectTab, setProjectTab] = useState('rooms'); // 'rooms', 'boq', 'measurements', 'designs', 'procurement', 'sitevisits', 'tasks'
+  const [projectTab, setProjectTab] = useState('overview');
 
   // Sub-data states
   const [rooms, setRooms] = useState([]);
@@ -22,6 +30,41 @@ export default function ProjectsManagementPage() {
   const [procurements, setProcurements] = useState([]);
   const [siteVisits, setSiteVisits] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [photos, setPhotos] = useState([]);
+  const [issues, setIssues] = useState([]);
+  const [timeline, setTimeline] = useState([]);
+  const [siteAttendance, setSiteAttendance] = useState([]);
+  const [employees, setEmployees] = useState([]);
+
+  // Project Create/Edit & Task Create/Edit Modals
+  const [projectModal, setProjectModal] = useState({ open: false, mode: 'create' });
+  const [projectForm, setProjectForm] = useState({
+    name: '',
+    client: '',
+    phone: '',
+    email: '',
+    projectAddress: '',
+    projectType: 'Interior',
+    priority: 'Medium',
+    status: 'Planning',
+    startDate: new Date().toISOString().split('T')[0],
+    expectedCompletionDate: '',
+    approvedBudget: 500000,
+    description: '',
+  });
+  const [projectCoverFile, setProjectCoverFile] = useState(null);
+  const [projectSaving, setProjectSaving] = useState(false);
+
+  const [taskModal, setTaskModal] = useState({ open: false, task: null });
+  const [taskForm, setTaskForm] = useState({
+    name: '',
+    assignedTo: '',
+    priority: 'Medium',
+    dueDate: '',
+    status: 'To Do',
+    progress: 0,
+    description: '',
+  });
 
   // Modals
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
@@ -68,6 +111,7 @@ export default function ProjectsManagementPage() {
     fileUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1200&q=80',
     clientApprovalStatus: 'Client Approved',
   });
+  const [designFile, setDesignFile] = useState(null);
 
   const [procurementForm, setProcurementForm] = useState({
     materialName: 'Action TESA HDHMR Board 18mm',
@@ -81,9 +125,11 @@ export default function ProjectsManagementPage() {
     notes: 'Completed structural framing inspection. Electrical conduits laid.',
     address: 'Site 402, Green Glen Layout, Bangalore',
   });
+  const [siteVisitFiles, setSiteVisitFiles] = useState([]);
 
   useEffect(() => {
     fetchProjects();
+    api.get('/employees').then((r) => setEmployees(r.data?.employees || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -99,8 +145,8 @@ export default function ProjectsManagementPage() {
       const res = await api.get('/projects');
       const list = res.data.data || res.data.projects || [];
       setProjects(list);
-      if (list.length > 0 && !selectedProject) {
-        setSelectedProject(list[0]);
+      if (list.length > 0) {
+        setSelectedProject((prev) => (prev ? list.find((x) => x._id === prev._id) || list[0] : list[0]));
       }
     } catch (err) {
       setError('Failed to fetch projects.');
@@ -114,7 +160,10 @@ export default function ProjectsManagementPage() {
     setSubLoading(true);
     try {
       const pid = selectedProject._id;
-      if (projectTab === 'rooms') {
+      if (projectTab === 'overview') {
+        const res = await api.get(`/projects/${pid}`);
+        if (res.data?.data) setSelectedProject(res.data.data);
+      } else if (projectTab === 'rooms') {
         const res = await api.get(`/execution/projects/${pid}/rooms`);
         setRooms(res.data.data || []);
       } else if (projectTab === 'boq') {
@@ -135,11 +184,147 @@ export default function ProjectsManagementPage() {
       } else if (projectTab === 'tasks') {
         const res = await api.get(`/tasks?projectId=${pid}`);
         setTasks(res.data.data || []);
+      } else if (projectTab === 'photos') {
+        const res = await api.get(`/projects/${pid}/photos`);
+        setPhotos(res.data.data || []);
+      } else if (projectTab === 'files') {
+        const res = await api.get(`/projects/${pid}`);
+        if (res.data?.data) setSelectedProject(res.data.data);
+      } else if (projectTab === 'issues') {
+        const res = await api.get(`/issues?projectId=${pid}`);
+        setIssues(res.data.data || []);
+      } else if (projectTab === 'timeline') {
+        const res = await api.get(`/projects/${pid}/timeline`);
+        setTimeline(res.data.data || []);
+      } else if (projectTab === 'attendance') {
+        const res = await api.get(`/projects/${pid}/attendance`);
+        setSiteAttendance(res.data.data || []);
       }
     } catch (err) {
       // ignore
     } finally {
       setSubLoading(false);
+    }
+  };
+
+  const openCreateProjectModal = () => {
+    setProjectCoverFile(null);
+    setProjectForm({
+      name: '',
+      client: '',
+      phone: '',
+      email: '',
+      projectAddress: '',
+      projectType: 'Interior',
+      priority: 'Medium',
+      status: 'Planning',
+      startDate: new Date().toISOString().split('T')[0],
+      expectedCompletionDate: '',
+      approvedBudget: 500000,
+      description: '',
+    });
+    setProjectModal({ open: true, mode: 'create' });
+  };
+
+  const openEditProjectModal = () => {
+    if (!selectedProject) return;
+    setProjectCoverFile(null);
+    setProjectForm({
+      name: selectedProject.name || '',
+      client: selectedProject.client || '',
+      phone: selectedProject.clientContact?.phone || '',
+      email: selectedProject.clientContact?.email || '',
+      projectAddress: selectedProject.projectAddress || '',
+      projectType: selectedProject.projectType || 'Interior',
+      priority: selectedProject.priority || 'Medium',
+      status: selectedProject.status || 'Planning',
+      startDate: selectedProject.startDate || '',
+      expectedCompletionDate: selectedProject.expectedCompletionDate || selectedProject.deadline || '',
+      approvedBudget: selectedProject.budget?.approvedBudget ?? selectedProject.value ?? 0,
+      description: selectedProject.description || '',
+    });
+    setProjectModal({ open: true, mode: 'edit' });
+  };
+
+  const handleSaveProject = async (e) => {
+    e.preventDefault();
+    setProjectSaving(true);
+    setError('');
+    try {
+      const payload = {
+        name: projectForm.name.trim(),
+        client: projectForm.client.trim(),
+        clientContact: { phone: projectForm.phone.trim(), email: projectForm.email.trim() },
+        projectAddress: projectForm.projectAddress.trim(),
+        projectType: projectForm.projectType,
+        priority: projectForm.priority,
+        status: projectForm.status,
+        startDate: projectForm.startDate,
+        expectedCompletionDate: projectForm.expectedCompletionDate,
+        deadline: projectForm.expectedCompletionDate,
+        value: Number(projectForm.approvedBudget) || 0,
+        budget: {
+          estimatedBudget: Number(projectForm.approvedBudget) || 0,
+          approvedBudget: Number(projectForm.approvedBudget) || 0,
+        },
+        description: projectForm.description.trim(),
+      };
+
+      let res;
+      if (projectCoverFile) {
+        const form = new FormData();
+        form.append('data', JSON.stringify(payload));
+        form.append('image', projectCoverFile);
+        if (projectModal.mode === 'edit' && selectedProject) {
+          res = await api.put(`/projects/${selectedProject._id}`, form, { timeout: 600000, headers: { 'Content-Type': undefined } });
+        } else {
+          res = await api.post('/projects', form, { timeout: 600000, headers: { 'Content-Type': undefined } });
+        }
+      } else if (projectModal.mode === 'edit' && selectedProject) {
+        res = await api.put(`/projects/${selectedProject._id}`, payload);
+      } else {
+        res = await api.post('/projects', payload);
+      }
+
+      if (res.data?.data) setSelectedProject(res.data.data);
+      setSuccess(projectModal.mode === 'edit' ? 'Project updated successfully!' : 'Project created with cover image!');
+      setProjectModal({ open: false, mode: 'create' });
+      fetchProjects();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to save project.');
+    } finally {
+      setProjectSaving(false);
+    }
+  };
+
+  const handleSaveTask = async (e) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    try {
+      if (taskModal.task) {
+        await api.put(`/tasks/${taskModal.task._id}`, taskForm);
+        setSuccess('Task updated successfully!');
+      } else {
+        await api.post('/tasks', { ...taskForm, projectId: selectedProject._id });
+        setSuccess('Task created & assigned!');
+      }
+      setTaskModal({ open: false, task: null });
+      fetchProjectSubData();
+      fetchProjects();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to save task.');
+    }
+  };
+
+  const handleDeleteTask = async (taskId) => {
+    if (!window.confirm('Delete this task?')) return;
+    try {
+      await api.delete(`/tasks/${taskId}`);
+      setSuccess('Task deleted & progress recalculated.');
+      fetchProjectSubData();
+      fetchProjects();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to delete task.');
     }
   };
 
@@ -185,8 +370,22 @@ export default function ProjectsManagementPage() {
   const handleAddDesign = async (e) => {
     e.preventDefault();
     try {
-      await api.post(`/execution/projects/${selectedProject._id}/designs`, designForm);
-      setSuccess('Design uploaded successfully!');
+      if (designFile) {
+        const form = new FormData();
+        form.append('roomName', designForm.roomName);
+        form.append('title', designForm.title);
+        form.append('type', designForm.type);
+        form.append('clientApprovalStatus', designForm.clientApprovalStatus);
+        form.append('file', designFile);
+        await api.post(`/execution/projects/${selectedProject._id}/designs`, form, {
+          timeout: 600000,
+          headers: { 'Content-Type': undefined },
+        });
+      } else {
+        await api.post(`/execution/projects/${selectedProject._id}/designs`, designForm);
+      }
+      setSuccess('Design uploaded to Google Drive (CRM Files)!');
+      setDesignFile(null);
       setShowAddDesignModal(false);
       fetchProjectSubData();
     } catch (err) {
@@ -213,11 +412,24 @@ export default function ProjectsManagementPage() {
   const handleAddSiteVisit = async (e) => {
     e.preventDefault();
     try {
-      await api.post(`/execution/projects/${selectedProject._id}/site-visits`, {
-        ...siteVisitForm,
-        gpsLocation: { latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address },
-      });
-      setSuccess('Site visit and GPS report logged!');
+      if (siteVisitFiles.length > 0) {
+        const form = new FormData();
+        form.append('address', siteVisitForm.address);
+        form.append('notes', siteVisitForm.notes);
+        form.append('gpsLocation', JSON.stringify({ latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address }));
+        siteVisitFiles.forEach((f) => form.append('photos', f));
+        await api.post(`/execution/projects/${selectedProject._id}/site-visits`, form, {
+          timeout: 600000,
+          headers: { 'Content-Type': undefined },
+        });
+      } else {
+        await api.post(`/execution/projects/${selectedProject._id}/site-visits`, {
+          ...siteVisitForm,
+          gpsLocation: { latitude: 12.9716, longitude: 77.5946, address: siteVisitForm.address },
+        });
+      }
+      setSuccess('Site visit & photos logged to Google Drive (CRM Files)!');
+      setSiteVisitFiles([]);
       setShowAddSiteVisitModal(false);
       fetchProjectSubData();
     } catch (err) {
@@ -246,7 +458,7 @@ export default function ProjectsManagementPage() {
               const p = projects.find((x) => x._id === e.target.value);
               setSelectedProject(p);
             }}
-            style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 700, fontSize: 14, minWidth: 320 }}
+            style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 700, fontSize: 14, minWidth: 280 }}
           >
             {projects.map((p) => (
               <option key={p._id} value={p._id}>
@@ -256,8 +468,17 @@ export default function ProjectsManagementPage() {
           </select>
         </div>
 
+        <button type="button" className="btn btn-primary" onClick={openCreateProjectModal}>
+          ➕ New Project
+        </button>
+
         {selectedProject && (
-          <div style={{ display: 'flex', gap: 20, alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
+            {selectedProject.image ? (
+              <DriveImage src={selectedProject.image} alt={selectedProject.name} style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover', border: '1px solid #E2E8F0' }} />
+            ) : (
+              <div style={{ width: 44, height: 44, borderRadius: 8, background: '#F1F5F9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🏢</div>
+            )}
             <div>
               <div style={{ fontSize: 11, color: '#64748b' }}>Client:</div>
               <div style={{ fontWeight: 700 }}>{selectedProject.client}</div>
@@ -267,9 +488,9 @@ export default function ProjectsManagementPage() {
               <div style={{ fontWeight: 800, color: '#0f172a' }}>{formatCurrency(selectedProject.value || selectedProject.budget?.approvedBudget)}</div>
             </div>
             <div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>Status:</div>
+              <div style={{ fontSize: 11, color: '#64748b' }}>Progress / Status:</div>
               <span style={styles.badgeStatus}>
-                {selectedProject.status}
+                {selectedProject.progress || 0}% • {selectedProject.status}
               </span>
             </div>
           </div>
@@ -280,17 +501,41 @@ export default function ProjectsManagementPage() {
         <div>
           {/* Sub Tabs */}
           <div style={styles.tabBar}>
+            <button style={projectTab === 'overview' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('overview')}>
+              📊 Overview
+            </button>
+            <button style={projectTab === 'tasks' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('tasks')}>
+              🛠️ Tasks ({tasks.length})
+            </button>
+            <button style={projectTab === 'team' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('team')}>
+              👥 Team ({selectedProject.assignedTeam?.length || 0})
+            </button>
+            <button style={projectTab === 'photos' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('photos')}>
+              📸 Photos ({photos.length})
+            </button>
+            <button style={projectTab === 'files' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('files')}>
+              📁 Files ({selectedProject.attachments?.length || 0})
+            </button>
+            <button style={projectTab === 'issues' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('issues')}>
+              ⚠️ Issues ({issues.length})
+            </button>
+            <button style={projectTab === 'timeline' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('timeline')}>
+              🕒 Timeline
+            </button>
+            <button style={projectTab === 'attendance' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('attendance')}>
+              🪪 Site Attendance
+            </button>
             <button style={projectTab === 'rooms' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('rooms')}>
-              🛋️ Rooms / Areas ({rooms.length})
+              🛋️ Rooms ({rooms.length})
             </button>
             <button style={projectTab === 'boq' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('boq')}>
-              📋 BOQ & Scope ({boqItems.length})
+              📋 BOQ ({boqItems.length})
             </button>
             <button style={projectTab === 'measurements' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('measurements')}>
               📐 Measurements ({measurements.length})
             </button>
             <button style={projectTab === 'designs' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('designs')}>
-              🎨 Designs & 3D ({designs.length})
+              🎨 Designs ({designs.length})
             </button>
             <button style={projectTab === 'procurement' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('procurement')}>
               📦 Procurement ({procurements.length})
@@ -298,15 +543,24 @@ export default function ProjectsManagementPage() {
             <button style={projectTab === 'sitevisits' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('sitevisits')}>
               📍 Site Visits ({siteVisits.length})
             </button>
-            <button style={projectTab === 'tasks' ? styles.tabBtnActive : styles.tabBtn} onClick={() => setProjectTab('tasks')}>
-              🛠️ Tasks ({tasks.length})
-            </button>
           </div>
 
           {subLoading ? (
             <LoadingSpinner />
           ) : (
             <div>
+              {projectTab === 'overview' && (
+                <ProjectOverviewTab project={selectedProject} onEditProject={openEditProjectModal} />
+              )}
+              {projectTab === 'team' && (
+                <ProjectTeamTab project={selectedProject} employees={employees} onRefresh={fetchProjects} onError={setError} onSuccess={setSuccess} />
+              )}
+              {(projectTab === 'photos' || projectTab === 'files') && (
+                <ProjectPhotosFilesTabs mode={projectTab} project={selectedProject} photos={photos} onRefresh={fetchProjectSubData} onError={setError} onSuccess={setSuccess} />
+              )}
+              {(projectTab === 'issues' || projectTab === 'timeline' || projectTab === 'attendance') && (
+                <ProjectIssuesTimelineAttendanceTabs mode={projectTab} project={selectedProject} issues={issues} timeline={timeline} attendance={siteAttendance} employees={employees} onRefresh={fetchProjectSubData} onError={setError} onSuccess={setSuccess} />
+              )}
               {/* ── 1. ROOMS / AREAS ─────────────────────────── */}
               {projectTab === 'rooms' && (
                 <div>
@@ -451,7 +705,7 @@ export default function ProjectsManagementPage() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
                     {designs.map((d) => (
                       <div key={d._id} className="card" style={{ overflow: 'hidden' }}>
-                        <img src={d.fileUrl} alt={d.title} style={{ width: '100%', height: 160, objectFit: 'cover' }} />
+                        <DriveImage src={d.fileUrl} alt={d.title} style={{ width: '100%', height: 160, objectFit: 'cover' }} />
                         <div style={{ padding: 14 }}>
                           <span style={styles.badgeRequirement}>{d.type}</span>
                           <div style={{ fontWeight: 700, fontSize: 14, marginTop: 6 }}>{d.title}</div>
@@ -550,6 +804,19 @@ export default function ProjectsManagementPage() {
               {/* ── 7. TASKS ─────────────────────────────────── */}
               {projectTab === 'tasks' && (
                 <div>
+                  <div style={styles.actionHeader}>
+                    <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Project Tasks & Milestones</h4>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        setTaskForm({ name: '', assignedTo: '', priority: 'Medium', dueDate: '', status: 'To Do', progress: 0, description: '' });
+                        setTaskModal({ open: true, task: null });
+                      }}
+                    >
+                      ➕ Create Task
+                    </button>
+                  </div>
                   <div className="card" style={{ overflowX: 'auto' }}>
                     <table style={styles.table}>
                       <thead>
@@ -560,12 +827,13 @@ export default function ProjectsManagementPage() {
                           <th>Due Date</th>
                           <th>Progress</th>
                           <th>Status</th>
+                          <th style={{ textAlign: 'right' }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
                         {tasks.map((t) => (
                           <tr key={t._id} style={styles.trRow}>
-                            <td style={{ fontWeight: 600 }}>{t.title}</td>
+                            <td style={{ fontWeight: 600 }}>{t.name || t.title}</td>
                             <td>{t.assignedToName || 'Team'}</td>
                             <td>
                               <span style={{
@@ -576,17 +844,157 @@ export default function ProjectsManagementPage() {
                                 {t.priority}
                               </span>
                             </td>
-                            <td>{new Date(t.dueDate).toLocaleDateString('en-IN')}</td>
+                            <td>{t.dueDate ? new Date(t.dueDate).toLocaleDateString('en-IN') : '—'}</td>
                             <td>{t.progress || 0}%</td>
                             <td>
                               <span style={{ ...styles.badgeStatus, background: t.status === 'Completed' ? '#dcfce7' : '#e0f2fe', color: t.status === 'Completed' ? '#166534' : '#0369a1' }}>
                                 {t.status}
                               </span>
                             </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    setTaskForm({
+                                      name: t.name || t.title || '',
+                                      assignedTo: t.assignedTo || '',
+                                      priority: t.priority || 'Medium',
+                                      dueDate: t.dueDate || '',
+                                      status: t.status || 'To Do',
+                                      progress: t.progress || 0,
+                                      description: t.description || '',
+                                    });
+                                    setTaskModal({ open: true, task: t });
+                                  }}
+                                >
+                                  ✏️ Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ color: '#DC2626' }}
+                                  onClick={() => handleDeleteTask(t._id)}
+                                >
+                                  🗑️
+                                </button>
+                              </div>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                </div>
+              )}
+
+              {/* ── MODALS: CREATE/EDIT PROJECT & TASK ────────── */}
+              {projectModal.open && (
+                <div style={styles.modalBackdrop}>
+                  <div style={styles.modalCard}>
+                    <div style={styles.modalHeader}>
+                      <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+                        {projectModal.mode === 'edit' ? '✏️ Edit Project' : '➕ Create New Project'}
+                      </h3>
+                      <button onClick={() => setProjectModal({ open: false, mode: 'create' })} style={styles.closeBtn}>✕</button>
+                    </div>
+                    <form onSubmit={handleSaveProject} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
+                      <div>
+                        <label style={styles.label}>Project Cover Image (Google Drive • CRM Files)</label>
+                        <input type="file" accept="image/*" onChange={(e) => setProjectCoverFile(e.target.files?.[0] || null)} style={styles.formInput} />
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div>
+                          <label style={styles.label}>Project Name *</label>
+                          <input type="text" required value={projectForm.name} onChange={(e) => setProjectForm({ ...projectForm, name: e.target.value })} style={styles.formInput} />
+                        </div>
+                        <div>
+                          <label style={styles.label}>Client Name *</label>
+                          <input type="text" required value={projectForm.client} onChange={(e) => setProjectForm({ ...projectForm, client: e.target.value })} style={styles.formInput} />
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div>
+                          <label style={styles.label}>Project Type</label>
+                          <select value={projectForm.projectType} onChange={(e) => setProjectForm({ ...projectForm, projectType: e.target.value })} style={styles.formInput}>
+                            {PROJECT_TYPES.map((pt) => <option key={pt} value={pt}>{pt}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={styles.label}>Approved Budget (₹)</label>
+                          <input type="number" value={projectForm.approvedBudget} onChange={(e) => setProjectForm({ ...projectForm, approvedBudget: Number(e.target.value) })} style={styles.formInput} />
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                        <div>
+                          <label style={styles.label}>Priority</label>
+                          <select value={projectForm.priority} onChange={(e) => setProjectForm({ ...projectForm, priority: e.target.value })} style={styles.formInput}>
+                            {['Low', 'Medium', 'High', 'Urgent'].map((p) => <option key={p} value={p}>{p}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={styles.label}>Start Date</label>
+                          <input type="date" value={projectForm.startDate} onChange={(e) => setProjectForm({ ...projectForm, startDate: e.target.value })} style={styles.formInput} />
+                        </div>
+                        <div>
+                          <label style={styles.label}>Deadline</label>
+                          <input type="date" value={projectForm.expectedCompletionDate} onChange={(e) => setProjectForm({ ...projectForm, expectedCompletionDate: e.target.value })} style={styles.formInput} />
+                        </div>
+                      </div>
+                      <div>
+                        <label style={styles.label}>Site Address</label>
+                        <input type="text" value={projectForm.projectAddress} onChange={(e) => setProjectForm({ ...projectForm, projectAddress: e.target.value })} style={styles.formInput} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
+                        <button type="button" className="btn btn-secondary" onClick={() => setProjectModal({ open: false, mode: 'create' })}>Cancel</button>
+                        <button type="submit" disabled={projectSaving} className="btn btn-primary">{projectSaving ? 'Saving...' : 'Save Project'}</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {taskModal.open && (
+                <div style={styles.modalBackdrop}>
+                  <div style={styles.modalCard}>
+                    <div style={styles.modalHeader}>
+                      <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{taskModal.task ? '✏️ Edit Task' : '➕ Create Task'}</h3>
+                      <button onClick={() => setTaskModal({ open: false, task: null })} style={styles.closeBtn}>✕</button>
+                    </div>
+                    <form onSubmit={handleSaveTask} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
+                      <div>
+                        <label style={styles.label}>Task Name *</label>
+                        <input type="text" required value={taskForm.name} onChange={(e) => setTaskForm({ ...taskForm, name: e.target.value })} style={styles.formInput} />
+                      </div>
+                      <div>
+                        <label style={styles.label}>Assign Employee *</label>
+                        <select required value={taskForm.assignedTo} onChange={(e) => setTaskForm({ ...taskForm, assignedTo: e.target.value })} style={styles.formInput}>
+                          <option value="">Select Employee...</option>
+                          {employees.map((emp) => <option key={emp._id} value={emp._id}>{emp.name} ({emp.employeeId || emp.role})</option>)}
+                        </select>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div>
+                          <label style={styles.label}>Priority</label>
+                          <select value={taskForm.priority} onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value })} style={styles.formInput}>
+                            {['Low', 'Medium', 'High', 'Urgent'].map((p) => <option key={p} value={p}>{p}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={styles.label}>Deadline</label>
+                          <input type="date" value={taskForm.dueDate} onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })} style={styles.formInput} />
+                        </div>
+                      </div>
+                      <div>
+                        <label style={styles.label}>Description</label>
+                        <textarea rows={3} value={taskForm.description} onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })} style={styles.formInput} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                        <button type="button" className="btn btn-secondary" onClick={() => setTaskModal({ open: false, task: null })}>Cancel</button>
+                        <button type="submit" className="btn btn-primary">{taskModal.task ? 'Update Task' : 'Create Task'}</button>
+                      </div>
+                    </form>
                   </div>
                 </div>
               )}
@@ -863,7 +1271,21 @@ export default function ProjectsManagementPage() {
                 </div>
               </div>
               <div>
-                <label style={styles.label}>Image / CAD Cloud URL</label>
+                <label style={styles.label}>Upload Design File (Image / CAD / PDF • Google Drive)</label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf,.dwg,.dxf"
+                  onChange={(e) => setDesignFile(e.target.files?.[0] || null)}
+                  style={styles.formInput}
+                />
+                {designFile && (
+                  <div style={{ fontSize: 12, color: '#15803D', marginTop: 4 }}>
+                    ✅ Selected: {designFile.name} (will upload to CRM Files)
+                  </div>
+                )}
+              </div>
+              <div>
+                <label style={styles.label}>Or External Image / Cloud URL</label>
                 <input
                   type="text"
                   value={designForm.fileUrl}
@@ -982,6 +1404,16 @@ export default function ProjectsManagementPage() {
                   onChange={(e) => setSiteVisitForm({ ...siteVisitForm, notes: e.target.value })}
                   style={styles.formInput}
                   placeholder="e.g. Masonry completed, electrical roughing inspection passed, wardrobe carcasses delivered."
+                />
+              </div>
+              <div>
+                <label style={styles.label}>Site Visit Photos (Google Drive • CRM Files)</label>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  onChange={(e) => setSiteVisitFiles(Array.from(e.target.files || []))}
+                  style={styles.formInput}
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>

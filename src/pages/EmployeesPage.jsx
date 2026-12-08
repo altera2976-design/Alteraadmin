@@ -5,6 +5,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
+import { DeleteEmployeeModal } from '../components/EmployeeDeleteRestoreModals';
 import api from '../services/api';
 
 function formatDate(dateStr) {
@@ -30,6 +31,12 @@ export default function EmployeesPage() {
   const [confirm, setConfirm]       = useState(null); // { employee }
   const [toggling, setToggling]     = useState(false);
   const [successMsg, setSuccess]    = useState('');
+  const [viewMode, setViewMode]     = useState('active'); // 'active' | 'deleted'
+  const [deletedEmployees, setDeletedEmployees] = useState([]);
+  const [deleteModalEmp, setDeleteModalEmp] = useState(null);
+  const [deletingEmp, setDeletingEmp] = useState(false);
+  const [restoreConfirmEmp, setRestoreConfirmEmp] = useState(null);
+  const [restoringEmp, setRestoringEmp] = useState(false);
 
   // Salary Modal State
   const [salaryModalEmp, setSalaryModalEmp] = useState(null);
@@ -140,14 +147,50 @@ export default function EmployeesPage() {
       const params = {};
       if (search.trim())  params.search = search.trim();
       if (statusFilter)   params.status = statusFilter;
-      const res = await api.get('/employees', { params });
-      setEmployees(res.data.employees || []);
+      const [activeRes, deletedRes] = await Promise.all([
+        api.get('/employees', { params }),
+        api.get('/employees/deleted').catch(() => ({ data: { employees: [] } })),
+      ]);
+      setEmployees(activeRes.data.employees || []);
+      setDeletedEmployees(deletedRes.data?.employees || []);
     } catch {
       setError('Failed to load employees.');
     } finally {
       setLoading(false);
     }
   }, [search, statusFilter]);
+
+  const handleSoftDeleteEmployee = async (reason) => {
+    if (!deleteModalEmp) return;
+    setDeletingEmp(true);
+    try {
+      await api.delete(`/employees/${deleteModalEmp._id}`, { data: { reason } });
+      setSuccess(`Employee '${deleteModalEmp.name}' safely moved to Deleted Employees.`);
+      setTimeout(() => setSuccess(''), 4000);
+      setDeleteModalEmp(null);
+      fetchEmployees();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to delete employee.');
+    } finally {
+      setDeletingEmp(false);
+    }
+  };
+
+  const handleRestoreEmployee = async () => {
+    if (!restoreConfirmEmp) return;
+    setRestoringEmp(true);
+    try {
+      await api.post(`/employees/${restoreConfirmEmp._id}/restore`, {});
+      setSuccess(`Employee '${restoreConfirmEmp.name}' restored successfully.`);
+      setTimeout(() => setSuccess(''), 4000);
+      setRestoreConfirmEmp(null);
+      fetchEmployees();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to restore employee.');
+    } finally {
+      setRestoringEmp(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(fetchEmployees, 300);
@@ -195,7 +238,26 @@ export default function EmployeesPage() {
         </div>
       )}
 
+      {/* Active vs Deleted Tabs */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+        <button
+          type="button"
+          className={`btn ${viewMode === 'active' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setViewMode('active')}
+        >
+          👥 Active Employees ({employees.length})
+        </button>
+        <button
+          type="button"
+          className={`btn ${viewMode === 'deleted' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setViewMode('deleted')}
+        >
+          🗑️ Deleted Employees ({deletedEmployees.length})
+        </button>
+      </div>
+
       {/* Filter bar */}
+      {viewMode === 'active' && (
       <div className="filter-bar">
         <div className="search-input-wrapper">
           <span className="search-icon">🔍</span>
@@ -218,11 +280,67 @@ export default function EmployeesPage() {
           <option value="INACTIVE">Inactive</option>
         </select>
       </div>
+      )}
 
       {/* Table */}
       <div className="card">
         {loading ? (
           <LoadingSpinner />
+        ) : viewMode === 'deleted' ? (
+          deletedEmployees.length === 0 ? (
+            <EmptyState
+              icon="🗑️"
+              title="No Deleted Employees"
+              description="Soft-deleted employees and their preserved historical records will appear here."
+            />
+          ) : (
+            <div className="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Emp ID</th>
+                    <th>Name</th>
+                    <th>Phone</th>
+                    <th>Department</th>
+                    <th>Last Salary</th>
+                    <th>Deleted On</th>
+                    <th>Reason</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deletedEmployees.map((emp) => (
+                    <tr key={emp._id}>
+                      <td><code style={{ fontSize: 12, color: '#94A3B8', fontWeight: 700 }}>{emp.employeeId || '—'}</code></td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{emp.name}</div>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>{emp.email}</div>
+                      </td>
+                      <td>{emp.phone || '—'}</td>
+                      <td>{emp.department || '—'}</td>
+                      <td style={{ fontWeight: 700 }}>{emp.salary ? formatSalary(emp.salary) : 'Not Set'}</td>
+                      <td>{formatDate(emp.deletedAt)}</td>
+                      <td style={{ fontSize: 12, color: '#64748b' }}>{emp.deletionReason || '—'}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/employees/${emp._id}`)}>
+                            👁️ History
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            style={{ background: '#16A34A', color: '#FFFFFF', border: 'none' }}
+                            onClick={() => setRestoreConfirmEmp(emp)}
+                          >
+                            ♻️ Restore
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : employees.length === 0 ? (
           <EmptyState
             icon="👥"
@@ -332,6 +450,17 @@ export default function EmployeesPage() {
                           >
                             🛡️ Application Access
                           </button>
+
+                          {emp.role !== 'SUPER_ADMIN' && emp.employeeId !== 'EMP001' && (
+                            <button
+                              className="btn btn-sm"
+                              style={{ background: '#FEE2E2', color: '#991B1B', border: '1px solid #FCA5A5' }}
+                              onClick={() => setDeleteModalEmp(emp)}
+                              title="Soft Delete Employee"
+                            >
+                              🗑️ Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -580,6 +709,26 @@ export default function EmployeesPage() {
         loading={toggling}
         onConfirm={handleToggleStatus}
         onCancel={() => setConfirm(null)}
+      />
+
+      {/* Safe Soft-Delete Employee Modal */}
+      <DeleteEmployeeModal
+        employee={deleteModalEmp}
+        loading={deletingEmp}
+        onConfirm={handleSoftDeleteEmployee}
+        onCancel={() => setDeleteModalEmp(null)}
+      />
+
+      {/* Restore Employee Confirmation Modal */}
+      <ConfirmModal
+        isOpen={!!restoreConfirmEmp}
+        title="Restore Employee?"
+        message={`Are you sure you want to restore ${restoreConfirmEmp?.name} (${restoreConfirmEmp?.employeeId || ''})? Their account status will return to ACTIVE with role-appropriate app access.`}
+        confirmText="Restore Employee"
+        danger={false}
+        loading={restoringEmp}
+        onConfirm={handleRestoreEmployee}
+        onCancel={() => setRestoreConfirmEmp(null)}
       />
     </AdminLayout>
   );

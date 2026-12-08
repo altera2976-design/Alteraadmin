@@ -1,15 +1,33 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
 
 function EyeIcon({ visible }) {
   return visible ? (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="#64748B"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
   ) : (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="#64748B"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94" />
       <path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19" />
       <line x1="1" y1="1" x2="23" y2="23" />
@@ -21,15 +39,15 @@ export default function AdminLoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const [email, setEmail]               = useState('');
-  const [password, setPassword]         = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading]           = useState(false);
-  const [error, setError]               = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const invite = params.get('invite');
+    const invite = params.get("invite");
     if (invite) {
       try {
         setEmail(atob(invite));
@@ -37,42 +55,53 @@ export default function AdminLoginPage() {
         // invalid base64
       }
     }
-  }, []);  const handleSubmit = async (e) => {
+  }, []);
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!email || !password) {
-      setError('Please provide both email and password.');
+      setError("Please provide both email and password.");
       return;
     }
 
-    setError('');
+    setError("");
     setLoading(true);
 
     try {
       const user = await login(email, password);
-      const role = (user?.role || '').toUpperCase();
-      
+      const role = (user?.role || "").toUpperCase();
+
       // Admin login validation
-      if (role === 'EMPLOYEE') {
-        setError('Employee accounts are not permitted in the Admin Portal.');
+      if (role === "EMPLOYEE") {
+        setError("Employee accounts are not permitted in the Admin Portal.");
         setLoading(false);
         return;
       }
 
-      if (role !== 'SUPER_ADMIN' && user?.isAdminPanelEnabled !== true) {
-        setError('Your account has not been authorized by Super Admin. Please contact Super Admin.');
+      if (role !== "SUPER_ADMIN" && user?.isAdminPanelEnabled !== true) {
+        setError(
+          "Your account has not been authorized by Super Admin. Please contact Super Admin.",
+        );
         setLoading(false);
         return;
       }
 
-      if (user?.status !== 'ACTIVE') {
-        setError('Your account has not been authorized by Super Admin. Please contact Super Admin.');
+      if (user?.status !== "ACTIVE") {
+        setError(
+          "Your account has not been authorized by Super Admin. Please contact Super Admin.",
+        );
         setLoading(false);
         return;
       }
 
-      navigate('/admin/dashboard');
+      navigate(
+        role === "SUPER_ADMIN" ? "/super-admin/dashboard" : "/admin/dashboard",
+      );
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Login failed. Please check credentials.');
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Login failed. Please check credentials.",
+      );
     } finally {
       setLoading(false);
     }
@@ -81,12 +110,14 @@ export default function AdminLoginPage() {
   return (
     <div style={styles.container}>
       {/* Background Image */}
-      <div style={{
+      <div
+        style={{
           ...styles.bgImage,
           backgroundImage: "url('/assets/interior-login-bg.jpg')",
-          transform: 'scale(1.03)'
-      }} />
-      
+          transform: "scale(1.03)",
+        }}
+      />
+
       {/* Light Overlay */}
       <div style={styles.overlay} />
 
@@ -96,7 +127,9 @@ export default function AdminLoginPage() {
             <span style={{ fontSize: 24 }}>🛡️</span>
           </div>
           <h1 style={styles.title}>Admin Portal</h1>
-          <p style={styles.subtitle}>Sign in with your Admin credentials to access management controls</p>
+          <p style={styles.subtitle}>
+            Sign in with your Admin credentials to access management controls
+          </p>
         </div>
 
         {error && (
@@ -120,32 +153,37 @@ export default function AdminLoginPage() {
 
           <div style={styles.field}>
             <label style={styles.label}>Password</label>
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: "relative" }}>
               <input
-                type={showPassword ? 'text' : 'password'}
+                type={showPassword ? "text" : "password"}
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                style={{ ...styles.input, paddingRight: 42, width: '100%', boxSizing: 'border-box' }}
+                style={{
+                  ...styles.input,
+                  paddingRight: 42,
+                  width: "100%",
+                  boxSizing: "border-box",
+                }}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 title={showPassword ? "Hide password" : "Show password"}
                 style={{
-                  position: 'absolute',
+                  position: "absolute",
                   right: 12,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  padding: '4px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#64748B'
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  padding: "4px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "#64748B",
                 }}
               >
                 <EyeIcon visible={showPassword} />
@@ -154,14 +192,19 @@ export default function AdminLoginPage() {
           </div>
 
           <button type="submit" disabled={loading} style={styles.button}>
-            {loading ? 'Authenticating...' : 'Sign In to Admin Dashboard'}
+            {loading ? "Authenticating..." : "Sign In to Admin Dashboard"}
           </button>
 
           {/* Forgot Password link */}
-          <div style={{ textAlign: 'right', marginTop: -4 }}>
+          <div style={{ textAlign: "right", marginTop: -4 }}>
             <a
               href="/admin/forgot-password"
-              style={{ fontSize: 13, color: '#9F0B22', textDecoration: 'none', fontWeight: 600 }}
+              style={{
+                fontSize: 13,
+                color: "#9F0B22",
+                textDecoration: "none",
+                fontWeight: 600,
+              }}
             >
               Forgot Password?
             </a>
@@ -169,9 +212,16 @@ export default function AdminLoginPage() {
         </form>
 
         <div style={styles.footer}>
-          <span>Super Admin account? </span>
-          <a href="/login" style={{ color: '#2563EB', textDecoration: 'none', fontWeight: 600 }}>
-            Super Admin Portal
+          <span>Employee or Super Admin? </span>
+          <a
+            href="/login"
+            style={{
+              color: "#2563EB",
+              textDecoration: "none",
+              fontWeight: 600,
+            }}
+          >
+            Sign in at Main Portal
           </a>
         </div>
       </div>
@@ -181,128 +231,128 @@ export default function AdminLoginPage() {
 
 const styles = {
   container: {
-    minHeight: '100vh',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: '#FFFFFF',
+    minHeight: "100vh",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "#FFFFFF",
     padding: 20,
     fontFamily: "'Inter', system-ui, sans-serif",
-    position: 'relative',
-    overflow: 'hidden',
+    position: "relative",
+    overflow: "hidden",
   },
   bgImage: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
-    width: '100%',
-    height: '100%',
-    backgroundSize: 'cover',
-    backgroundPosition: 'center',
-    transition: 'opacity 1.5s ease-in-out, transform 1.5s ease-in-out',
+    width: "100%",
+    height: "100%",
+    backgroundSize: "cover",
+    backgroundPosition: "center",
+    transition: "opacity 1.5s ease-in-out, transform 1.5s ease-in-out",
     zIndex: 1,
   },
   overlay: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
-    width: '100%',
-    height: '100%',
-    backgroundColor: 'rgba(248, 250, 252, 0.45)', // Semi-transparent overlay to reveal bg
+    width: "100%",
+    height: "100%",
+    backgroundColor: "rgba(248, 250, 252, 0.45)", // Semi-transparent overlay to reveal bg
     zIndex: 2,
   },
   card: {
-    width: '100%',
+    width: "100%",
     maxWidth: 440,
-    background: '#FFFFFF',
-    border: '1px solid #E2E8F0',
+    background: "#FFFFFF",
+    border: "1px solid #E2E8F0",
     borderRadius: 24,
-    padding: '40px 32px',
-    boxShadow: '0 10px 40px rgba(0,0,0,0.08)',
-    position: 'relative',
+    padding: "40px 32px",
+    boxShadow: "0 10px 40px rgba(0,0,0,0.08)",
+    position: "relative",
     zIndex: 10,
   },
   header: {
-    textAlign: 'center',
+    textAlign: "center",
     marginBottom: 28,
   },
   badge: {
     width: 56,
     height: 56,
     borderRadius: 14,
-    background: 'linear-gradient(135deg, #9F0B22 0%, #C8102E 100%)',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
+    background: "linear-gradient(135deg, #9F0B22 0%, #C8102E 100%)",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 16,
-    boxShadow: '0 10px 15px -3px rgba(159, 11, 34, 0.4)',
+    boxShadow: "0 10px 15px -3px rgba(159, 11, 34, 0.4)",
   },
   title: {
     fontSize: 24,
     fontWeight: 800,
-    color: '#0F172A',
-    margin: '0 0 6px 0',
+    color: "#0F172A",
+    margin: "0 0 6px 0",
   },
   subtitle: {
     fontSize: 13,
-    color: '#64748B',
+    color: "#64748B",
     margin: 0,
     lineHeight: 1.5,
   },
   errorAlert: {
-    background: '#FEF2F2',
-    border: '1px solid #FCA5A5',
-    color: '#991B1B',
-    padding: '12px 14px',
+    background: "#FEF2F2",
+    border: "1px solid #FCA5A5",
+    color: "#991B1B",
+    padding: "12px 14px",
     borderRadius: 8,
     fontSize: 13,
     marginBottom: 20,
-    display: 'flex',
-    alignItems: 'center',
+    display: "flex",
+    alignItems: "center",
     gap: 8,
   },
   form: {
-    display: 'flex',
-    flexDirection: 'column',
+    display: "flex",
+    flexDirection: "column",
     gap: 18,
   },
   field: {
-    display: 'flex',
-    flexDirection: 'column',
+    display: "flex",
+    flexDirection: "column",
     gap: 6,
   },
   label: {
     fontSize: 12.5,
     fontWeight: 600,
-    color: '#0F172A',
+    color: "#0F172A",
   },
   input: {
-    padding: '11px 14px',
+    padding: "11px 14px",
     borderRadius: 8,
-    border: '1px solid #E2E8F0',
-    background: '#F8FAFC',
-    color: '#0F172A',
+    border: "1px solid #E2E8F0",
+    background: "#F8FAFC",
+    color: "#0F172A",
     fontSize: 14,
-    outline: 'none',
-    transition: 'all 0.2s',
+    outline: "none",
+    transition: "all 0.2s",
   },
   button: {
     marginTop: 8,
-    padding: '12px',
+    padding: "12px",
     borderRadius: 8,
-    background: 'linear-gradient(135deg, #9F0B22 0%, #C8102E 100%)',
-    color: '#FFFFFF',
-    border: 'none',
+    background: "linear-gradient(135deg, #9F0B22 0%, #C8102E 100%)",
+    color: "#FFFFFF",
+    border: "none",
     fontSize: 14,
     fontWeight: 700,
-    cursor: 'pointer',
-    boxShadow: '0 4px 12px rgba(159, 11, 34, 0.3)',
+    cursor: "pointer",
+    boxShadow: "0 4px 12px rgba(159, 11, 34, 0.3)",
   },
 
   footer: {
     marginTop: 24,
-    textAlign: 'center',
+    textAlign: "center",
     fontSize: 13,
-    color: '#64748B',
+    color: "#64748B",
   },
 };

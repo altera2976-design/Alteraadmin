@@ -1,17 +1,41 @@
 import axios from "axios";
 
-const isLocal =
-  typeof window !== "undefined" &&
-  (window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1" ||
-    window.location.hostname.startsWith("192.168.") ||
-    window.location.hostname.endsWith(".local"));
+const API_URL =
+  import.meta.env.VITE_API_URL || "https://alterabackend.onrender.com/api";
 
-const API_URL = import.meta.env.VITE_API_URL || "https://alterabackend.onrender.com/api";
-
-export const SOCKET_URL = import.meta.env.VITE_API_URL 
-  ? import.meta.env.VITE_API_URL.replace("/api", "") 
+export const SOCKET_URL = import.meta.env.VITE_API_URL
+  ? import.meta.env.VITE_API_URL.replace("/api", "")
   : "https://alterabackend.onrender.com";
+
+export const isAdminPortalPath = (pathname = "") =>
+  pathname === "/admin" || pathname.startsWith("/admin/");
+
+export const isStaffPortalPath = (pathname = "") =>
+  pathname === "/staff-portal" ||
+  pathname.startsWith("/staff-portal/") ||
+  pathname === "/manager-portal" ||
+  pathname.startsWith("/manager-portal/") ||
+  pathname === "/employee" ||
+  pathname.startsWith("/employee/") ||
+  pathname === "/staff" ||
+  pathname.startsWith("/staff/");
+
+export const getPortalScopeFromPath = (pathname = "") => {
+  if (isAdminPortalPath(pathname)) return "admin";
+  if (isStaffPortalPath(pathname)) return "staff";
+  return "super";
+};
+
+const isPublicAuthEndpoint = (url = "") =>
+  url.includes("/auth/login") ||
+  url.includes("/auth/register") ||
+  url.includes("/auth/refresh") ||
+  url.includes("/auth/logout") ||
+  url.includes("/auth/forgot-password") ||
+  url.includes("/auth/verify-otp") ||
+  url.includes("/auth/reset-password") ||
+  url.includes("/auth/google") ||
+  url.includes("/auth/superadmin/");
 
 const api = axios.create({
   baseURL: API_URL,
@@ -22,69 +46,183 @@ const api = axios.create({
 // ── Request interceptor: attach JWT token ─────────────────────────────────
 api.interceptors.request.use(
   (config) => {
-    const isAuthRoute =
-      config.url?.includes("/auth/login") ||
-      config.url?.includes("/auth/register") ||
-      config.url?.includes("/auth/forgot-password") ||
-      config.url?.includes("/auth/verify-otp") ||
-      config.url?.includes("/auth/reset-password") ||
-      config.url?.includes("/auth/google") ||
-      config.url?.includes("/auth/superadmin/");
-    if (!isAuthRoute) {
-      const isAdminPath =
-        typeof window !== "undefined" &&
-        window.location.pathname.startsWith("/admin");
+    if (!isPublicAuthEndpoint(config.url)) {
+      const pathname =
+        typeof window !== "undefined" ? window.location.pathname : "";
+      const scope = getPortalScopeFromPath(pathname);
       let token = null;
-      if (isAdminPath) {
-        token =
-          localStorage.getItem("ems_admin_token") ||
-          localStorage.getItem("ems_token");
+      if (scope === "admin") {
+        token = localStorage.getItem("ems_admin_token");
+      } else if (scope === "staff") {
+        token = localStorage.getItem("ems_staff_token");
       } else {
-        token =
-          localStorage.getItem("ems_super_token") ||
-          localStorage.getItem("ems_token");
+        token = localStorage.getItem("ems_super_token");
       }
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
     }
-    
+
     // CRITICAL: Let browser set Content-Type and boundary automatically for FormData
+    // and extend request timeout to 10 minutes for large (up to 100MB) uploads
     if (config.data instanceof FormData) {
       delete config.headers["Content-Type"];
+      config.timeout = Math.max(config.timeout || 0, 600000);
     }
-    
+
     return config;
   },
   (error) => Promise.reject(error),
 );
 
-// ── Response interceptor: handle 401 (token expired / invalid) ───────────
+const portalRefreshPromises = { admin: null, staff: null, super: null };
+let isRedirectingToLogin = false;
+
+export function getPortalKeys(portalOrBool) {
+  const scope =
+    portalOrBool === true || portalOrBool === "admin"
+      ? "admin"
+      : portalOrBool === "staff"
+        ? "staff"
+        : "super";
+
+  if (scope === "admin") {
+    return {
+      scope: "admin",
+      isAdmin: true,
+      isStaff: false,
+      tokenKey: "ems_admin_token",
+      refreshKey: "ems_admin_refresh_token",
+      userKey: "ems_admin_user",
+      loginPath: "/admin/login",
+    };
+  }
+  if (scope === "staff") {
+    return {
+      scope: "staff",
+      isAdmin: false,
+      isStaff: true,
+      tokenKey: "ems_staff_token",
+      refreshKey: "ems_staff_refresh_token",
+      userKey: "ems_staff_user",
+      loginPath: "/login",
+    };
+  }
+  return {
+    scope: "super",
+    isAdmin: false,
+    isStaff: false,
+    tokenKey: "ems_super_token",
+    refreshKey: "ems_super_refresh_token",
+    userKey: "ems_super_user",
+    loginPath: "/super-admin/login",
+  };
+}
+
+async function performWebTokenRefresh(scope) {
+  const keys = getPortalKeys(scope);
+  if (portalRefreshPromises[keys.scope]) {
+    return portalRefreshPromises[keys.scope];
+  }
+
+  portalRefreshPromises[keys.scope] = (async () => {
+    try {
+      const refreshToken = localStorage.getItem(keys.refreshKey);
+      if (!refreshToken) return null;
+
+      const res = await axios.post(
+        `${API_URL}/auth/refresh`,
+        { refreshToken },
+        {
+          headers: { "Content-Type": "application/json" },
+          timeout: 30000,
+        },
+      );
+
+      const newToken = res.data?.token;
+      const newRefreshToken = res.data?.refreshToken;
+      if (newToken) {
+        localStorage.setItem(keys.tokenKey, newToken);
+        if (newRefreshToken) {
+          localStorage.setItem(keys.refreshKey, newRefreshToken);
+        }
+        return newToken;
+      }
+      return null;
+    } catch (refreshErr) {
+      const status = refreshErr?.response?.status;
+      if (status === 401 || status === 403) {
+        return null;
+      }
+      throw refreshErr;
+    } finally {
+      portalRefreshPromises[keys.scope] = null;
+    }
+  })();
+
+  return portalRefreshPromises[keys.scope];
+}
+
+// ── Response interceptor: silent token refresh before logout on 401 ────────
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      const isAdminPath =
-        typeof window !== "undefined" &&
-        window.location.pathname.startsWith("/admin");
-      if (isAdminPath) {
-        localStorage.removeItem("ems_admin_token");
-        localStorage.removeItem("ems_admin_user");
-      } else {
-        localStorage.removeItem("ems_super_token");
-        localStorage.removeItem("ems_super_user");
-        localStorage.removeItem("ems_token");
-        localStorage.removeItem("ems_user");
-      }
-      if (!window.location.pathname.includes('/login')) {
-        window.location.href = isAdminPath
-          ? '/admin/login'
-          : '/super-admin/login';
+  async (error) => {
+    const originalRequest = error?.config;
+    const status = error?.response?.status;
+
+    if (
+      status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !isPublicAuthEndpoint(originalRequest.url)
+    ) {
+      originalRequest._retry = true;
+      const pathname =
+        typeof window !== "undefined" ? window.location.pathname : "";
+      const scope = getPortalScopeFromPath(pathname);
+
+      try {
+        const newToken = await performWebTokenRefresh(scope);
+        if (newToken) {
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          return api(originalRequest);
+        }
+
+        // Refresh failed or missing -> expire only the active portal session
+        const keys = getPortalKeys(scope);
+        localStorage.removeItem(keys.tokenKey);
+        localStorage.removeItem(keys.refreshKey);
+        localStorage.removeItem(keys.userKey);
+        if (keys.scope === "super") {
+          localStorage.removeItem("ems_token");
+          localStorage.removeItem("ems_user");
+        }
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("ems_session_expired", {
+              detail: { isAdmin: keys.scope === "admin", scope: keys.scope },
+            }),
+          );
+          if (
+            !window.location.pathname.includes("/login") &&
+            !isRedirectingToLogin
+          ) {
+            isRedirectingToLogin = true;
+            window.location.href = keys.loginPath;
+          }
+        }
+      } catch (networkErr) {
+        // Network offline/timeout during refresh — preserve existing local session
+        console.warn(
+          "Token refresh skipped due to network error:",
+          networkErr?.message,
+        );
       }
     }
+
     return Promise.reject(error);
   },
 );
 
 export default api;
-
