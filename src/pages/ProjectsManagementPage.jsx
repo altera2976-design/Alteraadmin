@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import AdminLayout from '../layouts/AdminLayout';
 import LoadingSpinner from '../components/LoadingSpinner';
 import DriveImage from '../components/DriveImage';
@@ -16,8 +16,10 @@ export default function ProjectsManagementPage() {
   const [selectedProject, setSelectedProject] = useState(null);
   const [loading, setLoading] = useState(true);
   const [subLoading, setSubLoading] = useState(false);
+  const [subError, setSubError] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const activeSubFetchRef = useRef(0);
 
   // Sub-tabs for selected project
   const [projectTab, setProjectTab] = useState('overview');
@@ -132,11 +134,16 @@ export default function ProjectsManagementPage() {
     api.get('/employees').then((r) => setEmployees(r.data?.employees || [])).catch(() => {});
   }, []);
 
+  const selectedProjectId = selectedProject?._id || '';
+
   useEffect(() => {
-    if (selectedProject) {
-      fetchProjectSubData();
+    if (selectedProjectId) {
+      fetchProjectSubData(selectedProjectId, projectTab);
+    } else {
+      setSubLoading(false);
+      setSubError('');
     }
-  }, [selectedProject, projectTab]);
+  }, [selectedProjectId, projectTab]);
 
   const fetchProjects = async () => {
     setLoading(true);
@@ -155,55 +162,78 @@ export default function ProjectsManagementPage() {
     }
   };
 
-  const fetchProjectSubData = async () => {
-    if (!selectedProject) return;
+  const fetchProjectSubData = async (pidOverride, tabOverride) => {
+    const pid = pidOverride || selectedProject?._id;
+    const activeTab = tabOverride || projectTab;
+    if (!pid) return;
+    const fetchSeq = ++activeSubFetchRef.current;
     setSubLoading(true);
+    setSubError('');
     try {
-      const pid = selectedProject._id;
-      if (projectTab === 'overview') {
+      if (activeTab === 'overview') {
         const res = await api.get(`/projects/${pid}`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         if (res.data?.data) setSelectedProject(res.data.data);
-      } else if (projectTab === 'rooms') {
+      } else if (activeTab === 'rooms') {
         const res = await api.get(`/execution/projects/${pid}/rooms`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setRooms(res.data.data || []);
-      } else if (projectTab === 'boq') {
+      } else if (activeTab === 'boq') {
         const res = await api.get(`/execution/projects/${pid}/boq`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setBOQItems(res.data.data || []);
-      } else if (projectTab === 'measurements') {
+      } else if (activeTab === 'measurements') {
         const res = await api.get(`/execution/projects/${pid}/measurements`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setMeasurements(res.data.data || []);
-      } else if (projectTab === 'designs') {
+      } else if (activeTab === 'designs') {
         const res = await api.get(`/execution/projects/${pid}/designs`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setDesigns(res.data.data || []);
-      } else if (projectTab === 'procurement') {
+      } else if (activeTab === 'procurement') {
         const res = await api.get(`/execution/procurement?projectId=${pid}`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setProcurements(res.data.data || []);
-      } else if (projectTab === 'sitevisits') {
+      } else if (activeTab === 'sitevisits') {
         const res = await api.get(`/execution/projects/${pid}/site-visits`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setSiteVisits(res.data.data || []);
-      } else if (projectTab === 'tasks') {
+      } else if (activeTab === 'tasks') {
         const res = await api.get(`/tasks?projectId=${pid}`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setTasks(res.data.data || []);
-      } else if (projectTab === 'photos') {
+      } else if (activeTab === 'photos') {
         const res = await api.get(`/projects/${pid}/photos`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setPhotos(res.data.data || []);
-      } else if (projectTab === 'files') {
+      } else if (activeTab === 'files') {
         const res = await api.get(`/projects/${pid}`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         if (res.data?.data) setSelectedProject(res.data.data);
-      } else if (projectTab === 'issues') {
+      } else if (activeTab === 'issues') {
         const res = await api.get(`/issues?projectId=${pid}`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setIssues(res.data.data || []);
-      } else if (projectTab === 'timeline') {
+      } else if (activeTab === 'timeline') {
         const res = await api.get(`/projects/${pid}/timeline`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setTimeline(res.data.data || []);
-      } else if (projectTab === 'attendance') {
+      } else if (activeTab === 'attendance') {
         const res = await api.get(`/projects/${pid}/attendance`);
+        if (fetchSeq !== activeSubFetchRef.current) return;
         setSiteAttendance(res.data.data || []);
       }
     } catch (err) {
-      // ignore
+      if (fetchSeq !== activeSubFetchRef.current) return;
+      setSubError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to load project details. Please try again.'
+      );
     } finally {
-      setSubLoading(false);
+      if (fetchSeq === activeSubFetchRef.current) {
+        setSubLoading(false);
+      }
     }
   };
 
@@ -547,6 +577,31 @@ export default function ProjectsManagementPage() {
 
           {subLoading ? (
             <LoadingSpinner />
+          ) : subError ? (
+            <div
+              className="card"
+              style={{
+                padding: 28,
+                textAlign: 'center',
+                border: '1px solid #FECDD3',
+                background: '#FFF1F2',
+                borderRadius: 12,
+              }}
+            >
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#9F0B22', marginBottom: 6 }}>
+                Unable to load project data
+              </div>
+              <div style={{ fontSize: 13, color: '#475569', marginBottom: 14 }}>
+                {subError}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => fetchProjectSubData(selectedProjectId, projectTab)}
+              >
+                🔄 Retry
+              </button>
+            </div>
           ) : (
             <div>
               {projectTab === 'overview' && (

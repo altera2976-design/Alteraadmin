@@ -70,10 +70,13 @@ export default function AdminBikeTrackingPage({
   const listToDisplay = (
     activeTab === "live" ? activeSessions : historySessions
   ).filter((s) => {
-    const name = s.employeeName || s.userName || s.user?.name || "";
+    const empObj = typeof s.employeeId === "object" && s.employeeId ? s.employeeId : null;
+    const name = s.employeeName || s.userName || empObj?.name || s.user?.name || "";
+    const empCode = empObj?.employeeId || (typeof s.employeeId === "string" ? s.employeeId : "") || s.user?.employeeId || "";
     const bike = s.bikeNumber || "";
     return (
       name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      empCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
       bike.toLowerCase().includes(searchTerm.toLowerCase())
     );
   });
@@ -186,6 +189,7 @@ export default function AdminBikeTrackingPage({
                       <div>
                         {s.employeeName ||
                           s.userName ||
+                          (typeof s.employeeId === "object" ? s.employeeId?.name : "") ||
                           s.user?.name ||
                           "Field Agent"}
                       </div>
@@ -196,7 +200,11 @@ export default function AdminBikeTrackingPage({
                           fontWeight: 400,
                         }}
                       >
-                        {s.employeeId || s.user?.employeeId || "EMP-N/A"}
+                        {(typeof s.employeeId === "object"
+                          ? s.employeeId?.employeeId
+                          : s.employeeId) ||
+                          s.user?.employeeId ||
+                          "EMP-N/A"}
                       </div>
                     </td>
                     <td style={{ ...styles.td, fontWeight: 600 }}>

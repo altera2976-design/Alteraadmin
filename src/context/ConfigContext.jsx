@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import api, { SOCKET_URL } from '../services/api';
 
@@ -19,6 +19,7 @@ export function ConfigProvider({ children }) {
   const [loading, setLoading] = useState(!config);
   const [socketConnected, setSocketConnected] = useState(false);
   const [syncHistory, setSyncHistory] = useState([]);
+  const recentEntityEventsRef = useRef(new Map());
 
   // Fetch active configuration from backend
   const fetchConfig = useCallback(async () => {
@@ -95,7 +96,21 @@ export function ConfigProvider({ children }) {
       });
 
       // Realtime data entity update (Offer Letters, Salary, Payroll, Attendance, Employee)
+      // Backend emits both `entity_changed` and `<entity>_changed`; deduplicate within 500ms
       const handleEntityChange = (eventPayload) => {
+        const dedupKey = `${eventPayload?.entity || ''}:${eventPayload?.action || ''}:${eventPayload?.timestamp || ''}`;
+        const now = Date.now();
+        const lastSeen = recentEntityEventsRef.current.get(dedupKey);
+        if (lastSeen && now - lastSeen < 500) {
+          return;
+        }
+        recentEntityEventsRef.current.set(dedupKey, now);
+        if (recentEntityEventsRef.current.size > 50) {
+          for (const [k, ts] of recentEntityEventsRef.current.entries()) {
+            if (now - ts > 2000) recentEntityEventsRef.current.delete(k);
+          }
+        }
+
         console.log('📡 [ConfigContext] Live entity change:', eventPayload);
         // Dispatch window event so currently mounted pages can immediately refetch their tables
         if (typeof window !== 'undefined') {
@@ -124,6 +139,7 @@ export function ConfigProvider({ children }) {
 
     return () => {
       if (socket) {
+        socket.removeAllListeners();
         socket.disconnect();
       }
     };
