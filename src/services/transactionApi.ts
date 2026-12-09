@@ -18,13 +18,26 @@ export interface TransactionDoc {
   adminName?: string;
   customerId?: string;
   customerName?: string;
+  projectId?: any;
+  projectName?: string;
+  advanceCategory?: 'EMPLOYEE' | 'CLIENT' | '';
+  agreedAmount?: number;
+  partialPayments?: Array<{
+    _id?: string;
+    amount: number;
+    paymentMethod?: string;
+    referenceId?: string;
+    paymentDate?: string;
+    remarks?: string;
+    recordedByName?: string;
+  }>;
   mobileNumber?: string;
   quotationId?: string;
   invoiceId?: string;
   payrollId?: string;
   amount: number;
-  paymentMethod: 'CASH' | 'ONLINE' | 'BANK_TRANSFER' | 'CHEQUE' | 'UPI' | 'OTHER';
-  status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'REFUNDED' | 'CANCELLED';
+  paymentMethod: 'CASH' | 'ONLINE' | 'BANK_TRANSFER' | 'CHEQUE' | 'UPI' | 'CARD' | 'OTHER';
+  status: 'PENDING' | 'COMPLETED' | 'PARTIALLY_PAID' | 'FAILED' | 'REFUNDED' | 'CANCELLED' | string;
   type?:
     | 'PAYMENT_RECEIVED'
     | 'Payment Received'
@@ -187,6 +200,62 @@ export const updateAdvanceRecoverySettings = async (
     data: TransactionDoc;
     summary?: AdvanceSummary;
   }>(`/transactions/${id}/recovery-settings`, payload);
+  return response.data;
+};
+
+export const getClientAdvances = async () => {
+  const response = await api.get<{
+    success: boolean;
+    count: number;
+    data: TransactionDoc[];
+  }>('/transactions/client-advances');
+  return response.data;
+};
+
+export const createClientAdvance = async (payload: {
+  customerId?: string;
+  customerName?: string;
+  projectId?: string;
+  projectName?: string;
+  agreedAmount: number;
+  amount: number;
+  transactionDate?: string;
+  paymentMethod?: string;
+  referenceId?: string;
+  remarks?: string;
+}) => {
+  const response = await api.post<{
+    success: boolean;
+    message: string;
+    data: TransactionDoc;
+  }>('/transactions/client-advance', payload);
+  return response.data;
+};
+
+export const recordPartialPayment = async (
+  id: string,
+  payload: {
+    amount: number;
+    paymentMethod?: string;
+    referenceId?: string;
+    paymentDate?: string;
+    remarks?: string;
+  },
+) => {
+  const response = await api.post<{
+    success: boolean;
+    message: string;
+    data: TransactionDoc;
+  }>(`/transactions/${id}/partial-payment`, payload);
+  return response.data;
+};
+
+export const updateTransaction = async (id: string, payload: Partial<TransactionDoc>) => {
+  const response = await api.patch<{
+    success: boolean;
+    message: string;
+    data: TransactionDoc;
+  }>(`/transactions/${id}`, payload);
   return response.data;
 };
 

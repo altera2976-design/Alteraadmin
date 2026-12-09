@@ -27,6 +27,8 @@ export interface AttendanceRecord {
   verificationStatus?: 'VERIFIED' | 'REVIEW_REQUIRED' | 'FAILED';
   livenessStatus?: 'VERIFIED' | 'NOT_AVAILABLE' | 'SUSPICIOUS';
   geofenceStatus?: 'INSIDE' | 'OUTSIDE' | 'DISABLED';
+  workMode?: 'ON-SITE' | 'REMOTE' | 'OFFICE';
+  workLocation?: string;
   totalHours?: number;
   reviewNotes?: string;
   distance?: number;
@@ -58,6 +60,8 @@ export interface DailyEmployeeAttendance {
   verificationStatus: string | null;
   livenessStatus: string | null;
   geofenceStatus: string | null;
+  workMode?: 'ON-SITE' | 'REMOTE' | 'OFFICE' | string | null;
+  workLocation?: string | null;
   checkInLocation: any;
   checkOutLocation: any;
   distance: number | null;
@@ -131,6 +135,8 @@ export const attendanceApi = {
     checkInTime?: string | null;
     checkOutTime?: string | null;
     totalHours?: number;
+    workMode?: 'ON-SITE' | 'REMOTE' | 'OFFICE';
+    workLocation?: string;
     remarks?: string;
     allowUpdate?: boolean;
   }) => {

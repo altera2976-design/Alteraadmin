@@ -19,14 +19,20 @@ import { THEME } from "../../constants/theme";
 import { useAuth } from "../../context/AuthContext";
 import {
     AdvanceSummary,
+    createClientAdvance,
+    createEmployeeAdvance,
     createTransaction,
+    getClientAdvances,
     getMyAdvances,
     getTransactions,
     getTransactionSummary,
+    recordPartialPayment,
     refundTransaction,
     TransactionDoc,
     TransactionSummary,
 } from "../../services/transactionApi";
+import { downloadTransactionReceiptPdf } from "../../services/transactionReceiptExport";
+import api from "../../services/api";
 import { getSocket } from "../../services/socket";
 
 function formatINR(amount: number) {
@@ -54,9 +60,14 @@ function formatDate(dateStr?: string) {
 }
 
 function getStatusBadgeStyle(status: string) {
-  switch (status) {
+  const up = String(status || "").toUpperCase();
+  switch (up) {
     case "COMPLETED":
+    case "PAID":
       return { bg: "#DEF7EC", text: "#03543F", border: "#84E1BC" };
+    case "PARTIALLY PAID":
+    case "PARTIALLY_PAID":
+      return { bg: "#E0F2FE", text: "#0369A1", border: "#7DD3FC" };
     case "PENDING":
       return { bg: "#FFEDD5", text: "#7A131A", border: "#FED7AA" };
     case "REFUNDED":
@@ -88,11 +99,51 @@ export default function TransactionsScreen() {
   const [advanceSummary, setAdvanceSummary] = useState<AdvanceSummary | null>(null);
   const [empRecoveryFilter, setEmpRecoveryFilter] = useState<string>("ALL");
 
-  // Filters
+  // Filters & Sub-tabs
+  const [adminSubTab, setAdminSubTab] = useState<"ALL" | "CLIENT_ADV" | "EMP_ADV">("ALL");
+  const [dateRangeFilter, setDateRangeFilter] = useState<"ALL" | "TODAY" | "WEEK" | "MONTH" | "YEAR">("ALL");
   const [search, setSearch] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
   const [selectedType, setSelectedType] = useState<string>("ALL");
   const [selectedMethod, setSelectedMethod] = useState<string>("ALL");
+  const [clientsList, setClientsList] = useState<any[]>([]);
+  const [projectsList, setProjectsList] = useState<any[]>([]);
+  const [employeesList, setEmployeesList] = useState<any[]>([]);
+
+  // Client Advance Modal
+  const [isClientAdvModalOpen, setIsClientAdvModalOpen] = useState(false);
+  const [clientAdvForm, setClientAdvForm] = useState({
+    customerId: "",
+    customerName: "",
+    projectId: "",
+    projectName: "",
+    agreedAmount: "",
+    amount: "",
+    paymentMethod: "UPI",
+    referenceId: "",
+    remarks: "",
+  });
+
+  // Employee Advance Modal
+  const [isEmpAdvModalOpen, setIsEmpAdvModalOpen] = useState(false);
+  const [empAdvForm, setEmpAdvForm] = useState({
+    employeeId: "",
+    amount: "",
+    paymentMethod: "UPI",
+    referenceId: "",
+    advanceRecoveryType: "RECOVERABLE" as "RECOVERABLE" | "NON_RECOVERABLE",
+    recoveryMode: "NEXT_SALARY" as "CURRENT_PAYROLL" | "NEXT_SALARY" | "PARTIAL",
+    remarks: "",
+  });
+
+  // Partial Payment Modal
+  const [isPartialModalOpen, setIsPartialModalOpen] = useState(false);
+  const [partialForm, setPartialForm] = useState({
+    amount: "",
+    paymentMethod: "UPI",
+    referenceId: "",
+    remarks: "",
+  });
 
   // Modals
   const [selectedTxn, setSelectedTxn] = useState<TransactionDoc | null>(null);
@@ -136,14 +187,33 @@ export default function TransactionsScreen() {
       if (selectedStatus !== "ALL") params.status = selectedStatus;
       if (selectedType !== "ALL") params.transactionType = selectedType;
       if (selectedMethod !== "ALL") params.paymentMethod = selectedMethod;
+      if (dateRangeFilter !== "ALL") params.dateRange = dateRangeFilter.toLowerCase();
 
-      const [listRes, summaryRes] = await Promise.all([
-        getTransactions(params),
-        getTransactionSummary(),
-      ]);
-
-      if (listRes.success) setTransactions(listRes.data || []);
-      if (summaryRes.success) setSummary(summaryRes.data || null);
+      if (adminSubTab === "CLIENT_ADV") {
+        const [advRes, summaryRes] = await Promise.all([
+          getClientAdvances(),
+          getTransactionSummary(),
+        ]);
+        if (advRes.success) setTransactions(advRes.data || []);
+        if (summaryRes.success) setSummary(summaryRes.data || null);
+      } else {
+        if (adminSubTab === "EMP_ADV") {
+          params.transactionType = "Advance Payment";
+        }
+        const [listRes, summaryRes] = await Promise.all([
+          getTransactions(params),
+          getTransactionSummary(),
+        ]);
+        if (listRes.success) {
+          const rows = listRes.data || [];
+          setTransactions(
+            adminSubTab === "EMP_ADV"
+              ? rows.filter((r) => r.advanceCategory !== "CLIENT")
+              : rows
+          );
+        }
+        if (summaryRes.success) setSummary(summaryRes.data || null);
+      }
     } catch (err) {
       console.error("Failed to load transaction data:", err);
     } finally {
@@ -154,7 +224,20 @@ export default function TransactionsScreen() {
 
   useEffect(() => {
     loadData();
-  }, [selectedStatus, selectedType, selectedMethod, isAdmin]);
+  }, [selectedStatus, selectedType, selectedMethod, dateRangeFilter, adminSubTab, isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    Promise.all([
+      api.get("/clients").catch(() => ({ data: { data: [] } })),
+      api.get("/projects").catch(() => ({ data: { data: [] } })),
+      api.get("/employees").catch(() => ({ data: { employees: [] } })),
+    ]).then(([cRes, pRes, eRes]) => {
+      setClientsList(cRes.data?.data || cRes.data?.clients || []);
+      setProjectsList(pRes.data?.data || pRes.data?.projects || []);
+      setEmployeesList(eRes.data?.employees || eRes.data?.data || []);
+    });
+  }, [isAdmin]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -268,6 +351,7 @@ export default function TransactionsScreen() {
   const statusOptions = [
     "ALL",
     "COMPLETED",
+    "PARTIALLY_PAID",
     "PENDING",
     "REFUNDED",
     "FAILED",
@@ -276,6 +360,7 @@ export default function TransactionsScreen() {
   const typeOptions = [
     "ALL",
     "Payment Received",
+    "Advance Payment",
     "Quotation Payment",
     "Payroll Disbursement",
     "Expense",
@@ -286,9 +371,122 @@ export default function TransactionsScreen() {
     "UPI",
     "BANK_TRANSFER",
     "CASH",
-    "CHEQUE",
-    "ONLINE",
+    "CARD",
+    "ONLINE_PAYMENT",
   ];
+
+  const handleCreateClientAdvance = async () => {
+    const agreed = Number(clientAdvForm.agreedAmount);
+    const advAmt = Number(clientAdvForm.amount);
+    if (!advAmt || isNaN(advAmt) || advAmt <= 0) {
+      Alert.alert("Validation", "Enter a valid advance amount (> 0).");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await createClientAdvance({
+        customerId: clientAdvForm.customerId || undefined,
+        customerName: clientAdvForm.customerName || "Client",
+        projectId: clientAdvForm.projectId || undefined,
+        projectName: clientAdvForm.projectName || undefined,
+        agreedAmount: agreed > 0 ? agreed : advAmt,
+        amount: advAmt,
+        paymentMethod: clientAdvForm.paymentMethod,
+        referenceId: clientAdvForm.referenceId.trim() || undefined,
+        remarks: clientAdvForm.remarks.trim() || undefined,
+      });
+      if (res?.success) {
+        Alert.alert("Success", res.message || "Client advance recorded.");
+        setIsClientAdvModalOpen(false);
+        setClientAdvForm({
+          customerId: "",
+          customerName: "",
+          projectId: "",
+          projectName: "",
+          agreedAmount: "",
+          amount: "",
+          paymentMethod: "UPI",
+          referenceId: "",
+          remarks: "",
+        });
+        loadData(true);
+      }
+    } catch (err: any) {
+      Alert.alert("Error", err?.response?.data?.message || "Failed to record client advance.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCreateEmpAdvance = async () => {
+    const advAmt = Number(empAdvForm.amount);
+    if (!empAdvForm.employeeId) {
+      Alert.alert("Validation", "Please select an employee.");
+      return;
+    }
+    if (!advAmt || isNaN(advAmt) || advAmt <= 0) {
+      Alert.alert("Validation", "Enter a valid advance amount (> 0).");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await createEmployeeAdvance({
+        employeeId: empAdvForm.employeeId,
+        amount: advAmt,
+        paymentMethod: empAdvForm.paymentMethod,
+        advanceRecoveryType: empAdvForm.advanceRecoveryType,
+        recoveryMode: empAdvForm.recoveryMode,
+        remarks: empAdvForm.remarks.trim() || undefined,
+      });
+      if (res?.success) {
+        Alert.alert("Success", res.message || "Employee advance recorded.");
+        setIsEmpAdvModalOpen(false);
+        setEmpAdvForm({
+          employeeId: "",
+          amount: "",
+          paymentMethod: "UPI",
+          referenceId: "",
+          advanceRecoveryType: "RECOVERABLE",
+          recoveryMode: "NEXT_SALARY",
+          remarks: "",
+        });
+        loadData(true);
+      }
+    } catch (err: any) {
+      Alert.alert("Error", err?.response?.data?.message || "Failed to record employee advance.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAddPartialPayment = async () => {
+    if (!selectedTxn?._id) return;
+    const addAmt = Number(partialForm.amount);
+    if (!addAmt || isNaN(addAmt) || addAmt <= 0) {
+      Alert.alert("Validation", "Enter a valid partial payment amount.");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await recordPartialPayment(selectedTxn._id, {
+        amount: addAmt,
+        paymentMethod: partialForm.paymentMethod,
+        referenceId: partialForm.referenceId.trim() || undefined,
+        remarks: partialForm.remarks.trim() || undefined,
+      });
+      if (res?.success) {
+        Alert.alert("Success", res.message || "Partial payment recorded.");
+        setIsPartialModalOpen(false);
+        setSelectedTxn(res.data);
+        setPartialForm({ amount: "", paymentMethod: "UPI", referenceId: "", remarks: "" });
+        loadData(true);
+      }
+    } catch (err: any) {
+      Alert.alert("Error", err?.response?.data?.message || "Failed to record partial payment.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const renderItem = ({ item }: { item: TransactionDoc }) => {
     const statusStyle = getStatusBadgeStyle(item.status);
@@ -615,14 +813,52 @@ export default function TransactionsScreen() {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Transaction History</Text>
 
-        <TouchableOpacity
-          style={styles.newTxnHeaderBtn}
-          onPress={() => setIsCreateModalOpen(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={16} color="#7A131A" />
-          <Text style={styles.newTxnHeaderBtnText}>+ New Txn</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <TouchableOpacity
+            style={styles.newTxnHeaderBtn}
+            onPress={() => {
+              if (adminSubTab === "CLIENT_ADV") setIsClientAdvModalOpen(true);
+              else if (adminSubTab === "EMP_ADV") setIsEmpAdvModalOpen(true);
+              else setIsCreateModalOpen(true);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="add" size={16} color="#7A131A" />
+            <Text style={styles.newTxnHeaderBtnText}>
+              {adminSubTab === "CLIENT_ADV"
+                ? "+ Client Adv"
+                : adminSubTab === "EMP_ADV"
+                ? "+ Emp Adv"
+                : "+ New Txn"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Admin Sub-Tabs: All Transactions / Client Advances / Employee Advances */}
+      <View style={{ flexDirection: "row", paddingHorizontal: 12, paddingTop: 10, gap: 8 }}>
+        {[
+          { key: "ALL", label: "All Transactions" },
+          { key: "CLIENT_ADV", label: "Client Advances" },
+          { key: "EMP_ADV", label: "Employee Advances" },
+        ].map((t) => {
+          const active = adminSubTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              onPress={() => setAdminSubTab(t.key as any)}
+              style={[
+                styles.pill,
+                active && styles.pillActive,
+                { flex: 1, alignItems: "center" },
+              ]}
+            >
+              <Text style={[styles.pillText, active && styles.pillTextActive]} numberOfLines={1}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {/* Summary Banner Cards */}
@@ -698,6 +934,30 @@ export default function TransactionsScreen() {
             <Ionicons name="close-circle" size={18} color="#9CA3AF" />
           </TouchableOpacity>
         ) : null}
+      </View>
+
+      {/* Filter Category 0: Date Range */}
+      <View style={{ maxHeight: 40, marginBottom: 4 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillsContainer}
+        >
+          {(["ALL", "TODAY", "WEEK", "MONTH", "YEAR"] as const).map((dr) => {
+            const isActive = dateRangeFilter === dr;
+            return (
+              <TouchableOpacity
+                key={dr}
+                style={[styles.pill, isActive && styles.pillActive]}
+                onPress={() => setDateRangeFilter(dr)}
+              >
+                <Text style={[styles.pillText, isActive && styles.pillTextActive]}>
+                  {dr === "ALL" ? "All Dates" : dr === "TODAY" ? "Today" : `This ${dr.charAt(0) + dr.slice(1).toLowerCase()}`}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
       {/* Filter Category 1: Status */}
@@ -1079,8 +1339,37 @@ export default function TransactionsScreen() {
                   </View>
                 )}
 
+                {/* Receipt PDF + Partial Payment + Refund Actions */}
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                  <TouchableOpacity
+                    style={[styles.refundBtn, { flex: 1, borderColor: "#7A131A", backgroundColor: "#FFF5F6", marginTop: 0 }]}
+                    onPress={() =>
+                      downloadTransactionReceiptPdf(selectedTxn).catch(() =>
+                        Alert.alert("Receipt Error", "Could not generate PDF receipt.")
+                      )
+                    }
+                  >
+                    <Ionicons name="document-text-outline" size={18} color="#7A131A" />
+                    <Text style={styles.refundBtnText}>Download Receipt</Text>
+                  </TouchableOpacity>
+
+                  {(selectedTxn.advanceCategory === "CLIENT" ||
+                    String(selectedTxn.status).toUpperCase().includes("PARTIAL")) &&
+                    (selectedTxn.remainingBalance ?? 0) > 0 && (
+                      <TouchableOpacity
+                        style={[styles.refundBtn, { flex: 1, borderColor: "#0369A1", backgroundColor: "#F0F9FF", marginTop: 0 }]}
+                        onPress={() => setIsPartialModalOpen(true)}
+                      >
+                        <Ionicons name="add-circle-outline" size={18} color="#0369A1" />
+                        <Text style={[styles.refundBtnText, { color: "#0369A1" }]}>
+                          Add Partial Payment
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                </View>
+
                 {/* Refund Action if Completed */}
-                {selectedTxn.status === "COMPLETED" && (
+                {(selectedTxn.status === "COMPLETED" || String(selectedTxn.status).toUpperCase() === "COMPLETED") && (
                   <TouchableOpacity
                     style={styles.refundBtn}
                     onPress={() => setShowRefundModal(true)}
@@ -1164,6 +1453,229 @@ export default function TransactionsScreen() {
                 )}
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── CLIENT ADVANCE MODAL ───────────────────────────────────────────── */}
+      <Modal visible={isClientAdvModalOpen} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: "88%" }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Record Client Advance</Text>
+              <TouchableOpacity onPress={() => setIsClientAdvModalOpen(false)}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 500 }}>
+              <Text style={styles.inputLabel}>Select Client</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {clientsList.map((c) => {
+                  const sel = clientAdvForm.customerId === c._id;
+                  return (
+                    <TouchableOpacity
+                      key={c._id}
+                      onPress={() => setClientAdvForm({ ...clientAdvForm, customerId: c._id, customerName: c.name })}
+                      style={[styles.pill, sel && styles.pillActive, { marginRight: 6 }]}
+                    >
+                      <Text style={[styles.pillText, sel && styles.pillTextActive]}>{c.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Or enter Client Name"
+                value={clientAdvForm.customerName}
+                onChangeText={(customerName) => setClientAdvForm({ ...clientAdvForm, customerName })}
+              />
+              <Text style={styles.inputLabel}>Select Project (Optional)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {projectsList.map((p) => {
+                  const sel = clientAdvForm.projectId === p._id;
+                  return (
+                    <TouchableOpacity
+                      key={p._id}
+                      onPress={() => setClientAdvForm({ ...clientAdvForm, projectId: p._id, projectName: p.name })}
+                      style={[styles.pill, sel && styles.pillActive, { marginRight: 6 }]}
+                    >
+                      <Text style={[styles.pillText, sel && styles.pillTextActive]}>{p.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              <Text style={styles.inputLabel}>Agreed Project Amount (₹)</Text>
+              <TextInput
+                style={styles.textInput}
+                keyboardType="numeric"
+                placeholder="e.g. 500000"
+                value={clientAdvForm.agreedAmount}
+                onChangeText={(agreedAmount) => setClientAdvForm({ ...clientAdvForm, agreedAmount })}
+              />
+              <Text style={styles.inputLabel}>Advance Amount Received (₹) *</Text>
+              <TextInput
+                style={styles.textInput}
+                keyboardType="numeric"
+                placeholder="e.g. 100000"
+                value={clientAdvForm.amount}
+                onChangeText={(amount) => setClientAdvForm({ ...clientAdvForm, amount })}
+              />
+              <Text style={styles.inputLabel}>Payment Method</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {["UPI", "CASH", "BANK_TRANSFER", "CARD", "ONLINE_PAYMENT"].map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => setClientAdvForm({ ...clientAdvForm, paymentMethod: m })}
+                    style={[styles.pill, clientAdvForm.paymentMethod === m && styles.pillActive, { marginRight: 6 }]}
+                  >
+                    <Text style={[styles.pillText, clientAdvForm.paymentMethod === m && styles.pillTextActive]}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <Text style={styles.inputLabel}>Transaction Reference ID</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="UTR / Ref No."
+                value={clientAdvForm.referenceId}
+                onChangeText={(referenceId) => setClientAdvForm({ ...clientAdvForm, referenceId })}
+              />
+              <Text style={styles.inputLabel}>Remarks</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Advance remarks"
+                value={clientAdvForm.remarks}
+                onChangeText={(remarks) => setClientAdvForm({ ...clientAdvForm, remarks })}
+              />
+              <TouchableOpacity style={styles.submitBtn} onPress={handleCreateClientAdvance} disabled={isSubmitting}>
+                {isSubmitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitBtnText}>Save Client Advance</Text>}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── EMPLOYEE SALARY ADVANCE MODAL ──────────────────────────────────── */}
+      <Modal visible={isEmpAdvModalOpen} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: "88%" }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Record Employee Salary Advance</Text>
+              <TouchableOpacity onPress={() => setIsEmpAdvModalOpen(false)}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 500 }}>
+              <Text style={styles.inputLabel}>Select Employee *</Text>
+              <ScrollView style={{ maxHeight: 130, marginBottom: 8 }} nestedScrollEnabled>
+                {employeesList.map((e) => {
+                  const sel = empAdvForm.employeeId === e._id;
+                  return (
+                    <TouchableOpacity
+                      key={e._id}
+                      onPress={() => setEmpAdvForm({ ...empAdvForm, employeeId: e._id })}
+                      style={[
+                        styles.pill,
+                        sel && styles.pillActive,
+                        { marginBottom: 6, borderRadius: 8, paddingVertical: 8 },
+                      ]}
+                    >
+                      <Text style={[styles.pillText, sel && styles.pillTextActive]}>
+                        {e.name} ({e.employeeId || "EMP"})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              <Text style={styles.inputLabel}>Advance Amount (₹) *</Text>
+              <TextInput
+                style={styles.textInput}
+                keyboardType="numeric"
+                placeholder="e.g. 5000"
+                value={empAdvForm.amount}
+                onChangeText={(amount) => setEmpAdvForm({ ...empAdvForm, amount })}
+              />
+              <Text style={styles.inputLabel}>Payroll Deduction Authorization</Text>
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+                {(["RECOVERABLE", "NON_RECOVERABLE"] as const).map((rt) => (
+                  <TouchableOpacity
+                    key={rt}
+                    onPress={() => setEmpAdvForm({ ...empAdvForm, advanceRecoveryType: rt })}
+                    style={[styles.pill, empAdvForm.advanceRecoveryType === rt && styles.pillActive, { flex: 1, alignItems: "center" }]}
+                  >
+                    <Text style={[styles.pillText, empAdvForm.advanceRecoveryType === rt && styles.pillTextActive]}>
+                      {rt === "RECOVERABLE" ? "Authorized Deduction" : "No Auto-Deduct"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {empAdvForm.advanceRecoveryType === "RECOVERABLE" && (
+                <>
+                  <Text style={styles.inputLabel}>Repayment Schedule</Text>
+                  <View style={{ flexDirection: "row", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+                    {(["CURRENT_PAYROLL", "NEXT_SALARY", "PARTIAL"] as const).map((rm) => (
+                      <TouchableOpacity
+                        key={rm}
+                        onPress={() => setEmpAdvForm({ ...empAdvForm, recoveryMode: rm })}
+                        style={[styles.pill, empAdvForm.recoveryMode === rm && styles.pillActive]}
+                      >
+                        <Text style={[styles.pillText, empAdvForm.recoveryMode === rm && styles.pillTextActive]}>
+                          {rm.replace("_", " ")}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
+              <Text style={styles.inputLabel}>Remarks</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Reason / schedule notes"
+                value={empAdvForm.remarks}
+                onChangeText={(remarks) => setEmpAdvForm({ ...empAdvForm, remarks })}
+              />
+              <TouchableOpacity style={styles.submitBtn} onPress={handleCreateEmpAdvance} disabled={isSubmitting}>
+                {isSubmitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitBtnText}>Save Employee Advance</Text>}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── ADD PARTIAL PAYMENT MODAL ──────────────────────────────────────── */}
+      <Modal visible={isPartialModalOpen} animationType="fade" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Partial Payment</Text>
+              <TouchableOpacity onPress={() => setIsPartialModalOpen(false)}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.inputLabel}>Amount (₹) *</Text>
+            <TextInput
+              style={styles.textInput}
+              keyboardType="numeric"
+              placeholder="Enter payment amount"
+              value={partialForm.amount}
+              onChangeText={(amount) => setPartialForm({ ...partialForm, amount })}
+            />
+            <Text style={styles.inputLabel}>Reference ID</Text>
+            <TextInput
+              style={styles.textInput}
+              placeholder="UTR / Reference"
+              value={partialForm.referenceId}
+              onChangeText={(referenceId) => setPartialForm({ ...partialForm, referenceId })}
+            />
+            <Text style={styles.inputLabel}>Remarks</Text>
+            <TextInput
+              style={styles.textInput}
+              placeholder="Installment notes"
+              value={partialForm.remarks}
+              onChangeText={(remarks) => setPartialForm({ ...partialForm, remarks })}
+            />
+            <TouchableOpacity style={styles.submitBtn} onPress={handleAddPartialPayment} disabled={isSubmitting}>
+              {isSubmitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitBtnText}>Record Partial Payment</Text>}
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>

@@ -63,6 +63,28 @@ export default function SalaryScreen() {
   const [activeTab, setActiveTab] = useState<"my" | "admin">(
     isAdmin ? "admin" : "my",
   );
+  const [adminSubTab, setAdminSubTab] = useState<"payroll" | "salary_config" | "overtime">("payroll");
+  const [salaryEmployees, setSalaryEmployees] = useState<any[]>([]);
+  const [overtimeList, setOvertimeList] = useState<any[]>([]);
+  const [editingSalaryEmp, setEditingSalaryEmp] = useState<any | null>(null);
+  const [salForm, setSalForm] = useState({
+    monthlySalary: "",
+    workingDays: "30",
+    workingHours: "8",
+    shiftStartTime: "09:00",
+    shiftEndTime: "18:00",
+    overtimeMultiplier: "1.5",
+    overtimeEligible: true,
+    effectiveDate: new Date().toISOString().split("T")[0],
+  });
+  const [isOtModalOpen, setIsOtModalOpen] = useState(false);
+  const [otForm, setOtForm] = useState({
+    userId: "",
+    date: new Date().toISOString().split("T")[0],
+    hours: "",
+    multiplier: "1.5",
+    reason: "",
+  });
 
   // ── Month Selection ────────────────────────────────────────────────────────
   const today = new Date();
@@ -931,6 +953,25 @@ export default function SalaryScreen() {
                     Download PDF Payslip
                   </Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.emailPdfBtn}
+                  onPress={() => {
+                    setOtForm({
+                      userId: (user as any)?._id || "",
+                      date: new Date().toISOString().split("T")[0],
+                      hours: "",
+                      multiplier: "1.5",
+                      reason: "",
+                    });
+                    setIsOtModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="time-outline" size={18} color={THEME.colors.primary} style={{ marginRight: 6 }} />
+                  <Text style={styles.emailPdfBtnText}>Request OT</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={[styles.employeeActionRow, { marginTop: 8 }]}>
 
                 <TouchableOpacity
                   style={styles.emailPdfBtn}
@@ -984,6 +1025,237 @@ export default function SalaryScreen() {
              ADMIN VIEW: ALL EMPLOYEES PAYROLL
           ═════════════════════════════════════════════════════════════════════ */
           <>
+            {/* Admin Sub-Tab Switcher: Monthly Payroll | Salary Config | Overtime */}
+            <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+              {[
+                { key: "payroll", label: "Monthly Payroll" },
+                { key: "salary_config", label: "Salary Config" },
+                { key: "overtime", label: "Overtime" },
+              ].map((st) => {
+                const active = adminSubTab === st.key;
+                return (
+                  <TouchableOpacity
+                    key={st.key}
+                    onPress={async () => {
+                      setAdminSubTab(st.key as any);
+                      if (st.key === "salary_config") {
+                        const r = await payrollService.getAllSalaries().catch(() => ({ employees: [] }));
+                        setSalaryEmployees(r?.employees || []);
+                      } else if (st.key === "overtime") {
+                        const [otR, salR] = await Promise.all([
+                          payrollService.getOvertimeRecords({ month: selectedMonth }).catch(() => ({ data: [] })),
+                          payrollService.getAllSalaries().catch(() => ({ employees: [] })),
+                        ]);
+                        setOvertimeList(otR?.data || []);
+                        setSalaryEmployees(salR?.employees || []);
+                      }
+                    }}
+                    style={[
+                      styles.tabItem,
+                      {
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: active ? THEME.colors.primary : "#FFFFFF",
+                        borderWidth: 1,
+                        borderColor: active ? THEME.colors.primary : "#E5E7EB",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "700",
+                        color: active ? "#FFFFFF" : "#374151",
+                      }}
+                    >
+                      {st.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {adminSubTab === "salary_config" ? (
+              <View style={{ gap: 10 }}>
+                {salaryEmployees.map((emp) => {
+                  const mSal = Number(emp.salary || 0);
+                  const wDays = Number(emp.salaryStructure?.monthlyWorkingDays || 30);
+                  const wHrs = Number(emp.workingHours || 8);
+                  const daily = wDays > 0 ? Math.round((mSal / wDays) * 100) / 100 : 0;
+                  const hourly = wHrs > 0 ? Math.round((daily / wHrs) * 100) / 100 : 0;
+                  return (
+                    <View key={emp._id} style={styles.payrollCard}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 15, fontWeight: "700", color: "#111827" }}>{emp.name}</Text>
+                          <Text style={{ fontSize: 12, color: "#6B7280" }}>
+                            {emp.employeeId || "EMP"} • {emp.designation || emp.role}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setEditingSalaryEmp(emp);
+                            setSalForm({
+                              monthlySalary: String(emp.salary || ""),
+                              workingDays: String(emp.salaryStructure?.monthlyWorkingDays || 30),
+                              workingHours: String(emp.workingHours || 8),
+                              shiftStartTime: emp.salaryStructure?.shiftStartTime || "09:00",
+                              shiftEndTime: emp.salaryStructure?.shiftEndTime || "18:00",
+                              overtimeMultiplier: String(emp.salaryStructure?.overtimeMultiplier || 1.5),
+                              overtimeEligible: emp.salaryStructure?.overtimeEligible !== false,
+                              effectiveDate: new Date().toISOString().split("T")[0],
+                            });
+                          }}
+                          style={{
+                            paddingHorizontal: 12,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                            backgroundColor: "#FFF5F6",
+                            borderWidth: 1,
+                            borderColor: "#FECDD3",
+                          }}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: "700", color: THEME.colors.primary }}>
+                            Configure
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={[styles.payrollCardDetails, { marginTop: 10 }]}>
+                        <View style={styles.detailCol}>
+                          <Text style={styles.detailColLbl}>Monthly</Text>
+                          <Text style={styles.detailColVal}>{formatINR(mSal)}</Text>
+                        </View>
+                        <View style={styles.detailCol}>
+                          <Text style={styles.detailColLbl}>Daily ({wDays}d)</Text>
+                          <Text style={styles.detailColVal}>₹{daily}</Text>
+                        </View>
+                        <View style={styles.detailCol}>
+                          <Text style={styles.detailColLbl}>Hourly ({wHrs}h)</Text>
+                          <Text style={styles.detailColVal}>₹{hourly}</Text>
+                        </View>
+                        <View style={[styles.detailCol, { alignItems: "flex-end" }]}>
+                          <Text style={styles.detailColLbl}>OT Mult</Text>
+                          <Text style={styles.detailColVal}>
+                            {emp.salaryStructure?.overtimeMultiplier || 1.5}x
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : adminSubTab === "overtime" ? (
+              <View style={{ gap: 10 }}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TouchableOpacity
+                    style={[styles.downloadPdfBtn, { flex: 1, paddingVertical: 10 }]}
+                    onPress={async () => {
+                      try {
+                        const r = await payrollService.syncOvertimeFromAttendance(selectedMonth);
+                        Alert.alert("Synced", r?.message || "Synced attendance OT.");
+                        const otR = await payrollService.getOvertimeRecords({ month: selectedMonth });
+                        setOvertimeList(otR?.data || []);
+                      } catch (e: any) {
+                        Alert.alert("Error", e?.response?.data?.message || "Sync failed.");
+                      }
+                    }}
+                  >
+                    <Text style={styles.downloadPdfBtnText}>Sync Attendance OT</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.emailPdfBtn, { flex: 1, paddingVertical: 10 }]}
+                    onPress={() => {
+                      setOtForm({
+                        userId: salaryEmployees[0]?._id || "",
+                        date: new Date().toISOString().split("T")[0],
+                        hours: "",
+                        multiplier: "1.5",
+                        reason: "",
+                      });
+                      setIsOtModalOpen(true);
+                    }}
+                  >
+                    <Text style={styles.emailPdfBtnText}>+ Add Manual OT</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {overtimeList.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <Ionicons name="time-outline" size={42} color="#9CA3AF" />
+                    <Text style={styles.emptyTitle}>No Overtime Claims</Text>
+                    <Text style={styles.emptySub}>Tap Sync Attendance OT or add a manual claim for {currentMonthLabel}.</Text>
+                  </View>
+                ) : (
+                  overtimeList.map((ot) => (
+                    <View key={ot._id} style={styles.payrollCard}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 15, fontWeight: "700", color: "#111827" }}>
+                            {ot.employeeName || ot.userId?.name || "Employee"}
+                          </Text>
+                          <Text style={{ fontSize: 12, color: "#6B7280" }}>
+                            {ot.date} • {ot.hours} hrs @ {ot.multiplier}x (₹{ot.hourlyRate}/hr)
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 15, fontWeight: "800", color: THEME.colors.primary }}>
+                          {formatINR(ot.amount)}
+                        </Text>
+                      </View>
+                      {ot.reason ? (
+                        <Text style={{ fontSize: 12, color: "#475569", marginTop: 6 }}>{ot.reason}</Text>
+                      ) : null}
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 6,
+                            backgroundColor:
+                              ot.status === "APPROVED" ? "#DCFCE7" : ot.status === "REJECTED" ? "#FEE2E2" : "#FEF3C7",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: "700",
+                              color: ot.status === "APPROVED" ? "#15803D" : ot.status === "REJECTED" ? "#B91C1C" : "#B45309",
+                            }}
+                          >
+                            {ot.status}
+                          </Text>
+                        </View>
+                        {ot.status === "PENDING" && (
+                          <View style={{ flexDirection: "row", gap: 8 }}>
+                            <TouchableOpacity
+                              onPress={async () => {
+                                await payrollService.reviewOvertimeRequest(ot._id, { status: "APPROVED" });
+                                const otR = await payrollService.getOvertimeRecords({ month: selectedMonth });
+                                setOvertimeList(otR?.data || []);
+                              }}
+                              style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: "#15803D" }}
+                            >
+                              <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>Approve</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={async () => {
+                                await payrollService.reviewOvertimeRequest(ot._id, { status: "REJECTED" });
+                                const otR = await payrollService.getOvertimeRecords({ month: selectedMonth });
+                                setOvertimeList(otR?.data || []);
+                              }}
+                              style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: "#DC2626" }}
+                            >
+                              <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            ) : (
+            <>
             {/* KPI Summary Cards */}
             <View style={styles.kpiGrid}>
               <View
@@ -1164,9 +1436,222 @@ export default function SalaryScreen() {
                 </TouchableOpacity>
               ))
             )}
+            </>
+            )}
           </>
         )}
       </ScrollView>
+
+      {/* ── SALARY CONFIGURATION MODAL (Admin) ─────────────────────────────── */}
+      <Modal visible={Boolean(editingSalaryEmp)} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.monthModalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalHeaderTitle}>
+                Configure Salary: {editingSalaryEmp?.name}
+              </Text>
+              <TouchableOpacity onPress={() => setEditingSalaryEmp(null)}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 460 }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 10 }}>
+                Monthly Basic Salary (₹)
+              </Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                keyboardType="numeric"
+                value={salForm.monthlySalary}
+                onChangeText={(monthlySalary) => setSalForm({ ...salForm, monthlySalary })}
+              />
+              <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151" }}>Working Days</Text>
+                  <TextInput
+                    style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                    keyboardType="numeric"
+                    value={salForm.workingDays}
+                    onChangeText={(workingDays) => setSalForm({ ...salForm, workingDays })}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151" }}>Daily Hours</Text>
+                  <TextInput
+                    style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                    keyboardType="numeric"
+                    value={salForm.workingHours}
+                    onChangeText={(workingHours) => setSalForm({ ...salForm, workingHours })}
+                  />
+                </View>
+              </View>
+              {(() => {
+                const m = Number(salForm.monthlySalary) || 0;
+                const d = Math.max(1, Number(salForm.workingDays) || 30);
+                const h = Math.max(1, Number(salForm.workingHours) || 8);
+                const daily = Math.round((m / d) * 100) / 100;
+                const half = Math.round((daily * 0.5) * 100) / 100;
+                const hourly = Math.round((daily / h) * 100) / 100;
+                return (
+                  <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#FFF5F6", marginTop: 10 }}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: THEME.colors.primary }}>
+                      Auto Rates → Daily: ₹{daily} | Half-Day: ₹{half} | Hourly: ₹{hourly}
+                    </Text>
+                  </View>
+                );
+              })()}
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 10 }}>
+                Overtime Multiplier
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                {["1", "1.5", "2"].map((mult) => (
+                  <TouchableOpacity
+                    key={mult}
+                    onPress={() => setSalForm({ ...salForm, overtimeMultiplier: mult })}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 8,
+                      borderRadius: 8,
+                      alignItems: "center",
+                      backgroundColor: salForm.overtimeMultiplier === mult ? THEME.colors.primary : "#F1F5F9",
+                    }}
+                  >
+                    <Text style={{ fontWeight: "700", color: salForm.overtimeMultiplier === mult ? "#fff" : "#334155" }}>
+                      {mult}x
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 10 }}>
+                Effective Date (YYYY-MM-DD)
+              </Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                value={salForm.effectiveDate}
+                onChangeText={(effectiveDate) => setSalForm({ ...salForm, effectiveDate })}
+              />
+              <TouchableOpacity
+                style={[styles.downloadPdfBtn, { marginTop: 16 }]}
+                onPress={async () => {
+                  try {
+                    const mSal = Number(salForm.monthlySalary) || 0;
+                    const res = await payrollService.updateEmployeeSalary(editingSalaryEmp._id, {
+                      salary: mSal,
+                      workingHours: Number(salForm.workingHours) || 8,
+                      salaryStructure: {
+                        basic: Math.round(mSal * 0.5),
+                        hra: Math.round(mSal * 0.25),
+                        allowances: Math.round(mSal * 0.25),
+                        monthlyWorkingDays: Number(salForm.workingDays) || 30,
+                        shiftStartTime: salForm.shiftStartTime,
+                        shiftEndTime: salForm.shiftEndTime,
+                        overtimeMultiplier: Number(salForm.overtimeMultiplier) || 1.5,
+                        overtimeEligible: salForm.overtimeEligible,
+                        effectiveDate: salForm.effectiveDate,
+                      },
+                    });
+                    Alert.alert("Saved", res?.message || "Salary configuration updated.");
+                    setEditingSalaryEmp(null);
+                    const r = await payrollService.getAllSalaries();
+                    setSalaryEmployees(r?.employees || []);
+                  } catch (e: any) {
+                    Alert.alert("Error", e?.response?.data?.message || "Failed to update salary.");
+                  }
+                }}
+              >
+                <Text style={styles.downloadPdfBtnText}>Save Salary Configuration</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── OVERTIME REQUEST / MANUAL OT MODAL ─────────────────────────────── */}
+      <Modal visible={isOtModalOpen} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.monthModalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalHeaderTitle}>
+                {isAdmin ? "Add Manual Overtime" : "Request Overtime"}
+              </Text>
+              <TouchableOpacity onPress={() => setIsOtModalOpen(false)}>
+                <Ionicons name="close" size={24} color="#374151" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 440 }}>
+              {isAdmin && salaryEmployees.length > 0 && (
+                <>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 8 }}>Employee</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
+                    {salaryEmployees.map((e) => (
+                      <TouchableOpacity
+                        key={e._id}
+                        onPress={() => setOtForm({ ...otForm, userId: e._id })}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 14,
+                          marginRight: 6,
+                          backgroundColor: otForm.userId === e._id ? THEME.colors.primary : "#F1F5F9",
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: "600", color: otForm.userId === e._id ? "#fff" : "#334155" }}>
+                          {e.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </>
+              )}
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 8 }}>Date (YYYY-MM-DD)</Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                value={otForm.date}
+                onChangeText={(date) => setOtForm({ ...otForm, date })}
+              />
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 8 }}>Overtime Hours *</Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                keyboardType="numeric"
+                placeholder="e.g. 3"
+                value={otForm.hours}
+                onChangeText={(hours) => setOtForm({ ...otForm, hours })}
+              />
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 8 }}>Reason</Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, padding: 10, marginTop: 4 }}
+                placeholder="Post-shift site completion"
+                value={otForm.reason}
+                onChangeText={(reason) => setOtForm({ ...otForm, reason })}
+              />
+              <TouchableOpacity
+                style={[styles.downloadPdfBtn, { marginTop: 16 }]}
+                onPress={async () => {
+                  try {
+                    const r = await payrollService.submitOvertimeRequest({
+                      userId: isAdmin ? otForm.userId : undefined,
+                      date: otForm.date,
+                      hours: Number(otForm.hours),
+                      multiplier: Number(otForm.multiplier),
+                      reason: otForm.reason,
+                      autoApprove: isAdmin,
+                    });
+                    Alert.alert("Saved", r?.message || "Overtime submitted.");
+                    setIsOtModalOpen(false);
+                    if (isAdmin) {
+                      const otR = await payrollService.getOvertimeRecords({ month: selectedMonth });
+                      setOvertimeList(otR?.data || []);
+                    }
+                  } catch (e: any) {
+                    Alert.alert("Error", e?.response?.data?.message || "Failed to submit overtime.");
+                  }
+                }}
+              >
+                <Text style={styles.downloadPdfBtnText}>Submit Overtime</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* ═════════════════════════════════════════════════════════════════════════
           MONTH PICKER MODAL

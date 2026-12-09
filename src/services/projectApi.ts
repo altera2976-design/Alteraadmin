@@ -231,13 +231,23 @@ export const projectApi = {
     return res.data;
   },
 
-  createProject: async (payload: Partial<Project>): Promise<{ success: boolean; data: Project }> => {
-    const res = await api.post('/projects', payload);
+  createProject: async (payload: Partial<Project> | FormData): Promise<{ success: boolean; data: Project }> => {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await api.post(
+      '/projects',
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
     return res.data;
   },
 
-  updateProject: async (id: string, payload: Partial<Project>): Promise<{ success: boolean; data: Project }> => {
-    const res = await api.put(`/projects/${id}`, payload);
+  updateProject: async (id: string, payload: Partial<Project> | FormData): Promise<{ success: boolean; data: Project }> => {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await api.put(
+      `/projects/${id}`,
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
     return res.data;
   },
 
@@ -310,6 +320,14 @@ export const projectApi = {
     return res.data;
   },
 
+  deleteProjectPhoto: async (
+    projectId: string,
+    photoId: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await api.delete(`/projects/${projectId}/photos/${photoId}`);
+    return res.data;
+  },
+
   getProjectTimeline: async (projectId: string): Promise<{ success: boolean; data: AuditLogItem[] }> => {
     const res = await api.get(`/projects/${projectId}/timeline`);
     return res.data;
@@ -348,6 +366,11 @@ export const projectApi = {
 
   createTask: async (payload: Partial<Task>): Promise<{ success: boolean; data: Task }> => {
     const res = await api.post('/tasks', payload);
+    return res.data;
+  },
+
+  updateTask: async (taskId: string, payload: Partial<Task>): Promise<{ success: boolean; data: Task; project?: any }> => {
+    const res = await api.put(`/tasks/${taskId}`, payload);
     return res.data;
   },
 

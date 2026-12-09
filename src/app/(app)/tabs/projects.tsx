@@ -27,6 +27,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { projectApi, Project, Task } from '../../../services/projectApi';
 import { getSocket } from '../../../services/socket';
 import { API_URL, STORAGE_KEYS } from '../../../constants/config';
+import AuthImage from '../../../components/AuthImage';
 
 const STATUS_FILTERS = ['All', 'In Progress', 'Planning', 'Completed', 'On Hold', 'Cancelled'];
 
@@ -132,6 +133,7 @@ export default function ProjectsScreen() {
   const [formExpectedEnd, setFormExpectedEnd] = useState('');
   const [formPriority, setFormPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>('Medium');
   const [formDescription, setFormDescription] = useState('');
+  const [formProjectImages, setFormProjectImages] = useState<Array<{ uri: string; name: string; mimeType: string }>>([]);
 
   const loadData = useCallback(async () => {
     try {
@@ -508,6 +510,33 @@ Local file URI: ${downloadRes.uri}`);
     }
   };
 
+  const handlePickProjectCover = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Required', 'Gallery permission is required to select project images.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: 10,
+        quality: 0.8,
+      });
+      if (!res.canceled && res.assets?.length) {
+        const picked = res.assets.map((asset, idx) => {
+          const uri = asset.uri;
+          const name = asset.fileName || uri.split('/').pop() || `project_img_${Date.now()}_${idx}.jpg`;
+          const mimeType = asset.mimeType || (name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+          return { uri, name, mimeType };
+        });
+        setFormProjectImages((prev) => [...prev, ...picked].slice(0, 10));
+      }
+    } catch {
+      Alert.alert('Error', 'Unable to pick project images.');
+    }
+  };
+
   const handleCreateProject = async () => {
     if (!formName.trim() || !formClient.trim()) {
       Alert.alert('Required Fields', 'Please enter Project Name and Client Name.');
@@ -517,7 +546,7 @@ Local file URI: ${downloadRes.uri}`);
     try {
       setCreating(true);
       const val = Number(formBudget) || 0;
-      const res = await projectApi.createProject({
+      const projectPayload = {
         name: formName.trim(),
         client: formClient.trim(),
         clientContact: {
@@ -539,8 +568,29 @@ Local file URI: ${downloadRes.uri}`);
         expectedCompletionDate: formExpectedEnd || '',
         priority: formPriority,
         description: formDescription.trim(),
-        status: 'Planning',
-      });
+        status: 'Planning' as const,
+      };
+
+      let res;
+      if (formProjectImages.length > 0) {
+        const form = new FormData();
+        form.append('data', JSON.stringify(projectPayload));
+        form.append('image', {
+          uri: formProjectImages[0].uri,
+          name: formProjectImages[0].name,
+          type: formProjectImages[0].mimeType,
+        } as any);
+        for (let i = 1; i < formProjectImages.length; i++) {
+          form.append('photos', {
+            uri: formProjectImages[i].uri,
+            name: formProjectImages[i].name,
+            type: formProjectImages[i].mimeType,
+          } as any);
+        }
+        res = await projectApi.createProject(form);
+      } else {
+        res = await projectApi.createProject(projectPayload);
+      }
 
       const newProj = res?.data;
 
@@ -555,6 +605,7 @@ Local file URI: ${downloadRes.uri}`);
       setFormStartDate('');
       setFormExpectedEnd('');
       setFormDescription('');
+      setFormProjectImages([]);
 
       // Switch to projects tab and All filter so user sees the newly created project immediately
       setActiveTab('projects');
@@ -713,13 +764,12 @@ Local file URI: ${downloadRes.uri}`);
                     } as any)
                   }
                 >
-                  <Image
-                    source={{
-                      uri:
-                        project.image ||
-                        'https://images.unsplash.com/photo-1600210491369-e753d80a41f3?auto=format&fit=crop&q=80&w=600',
-                    }}
+                  <AuthImage
+                    src={project.image}
                     style={styles.image}
+                    resizeMode="cover"
+                    placeholderHeight={76}
+                    placeholderText="No Project Cover"
                   />
 
                   <View style={styles.cardBody}>
@@ -1069,6 +1119,39 @@ Local file URI: ${downloadRes.uri}`);
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.formContent}>
+              <Text style={styles.inputLabel}>Project Images (First image = Cover, up to 10)</Text>
+              <TouchableOpacity
+                style={[styles.input, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#F8FAFC', borderStyle: 'dashed' }]}
+                onPress={handlePickProjectCover}
+              >
+                <Ionicons name="images-outline" size={20} color={THEME.colors.primary} />
+                <Text style={{ fontWeight: '600', color: '#334155' }}>
+                  {formProjectImages.length > 0
+                    ? `${formProjectImages.length} image(s) selected — Add More`
+                    : 'Pick Project Images from Gallery'}
+                </Text>
+              </TouchableOpacity>
+              {formProjectImages.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8, marginBottom: 4 }}>
+                  {formProjectImages.map((img, idx) => (
+                    <View key={`${img.uri}-${idx}`} style={{ position: 'relative', marginRight: 10 }}>
+                      <Image source={{ uri: img.uri }} style={{ width: 68, height: 68, borderRadius: 8, borderWidth: 1, borderColor: idx === 0 ? THEME.colors.primary : '#CBD5E1' }} />
+                      {idx === 0 && (
+                        <View style={{ position: 'absolute', bottom: 2, left: 2, backgroundColor: THEME.colors.primary, paddingHorizontal: 4, borderRadius: 4 }}>
+                          <Text style={{ color: '#fff', fontSize: 8, fontWeight: '700' }}>COVER</Text>
+                        </View>
+                      )}
+                      <TouchableOpacity
+                        onPress={() => setFormProjectImages((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{ position: 'absolute', top: -6, right: -6, backgroundColor: '#fff', borderRadius: 10 }}
+                      >
+                        <Ionicons name="close-circle" size={20} color="#DC2626" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
+
               <Text style={styles.inputLabel}>Project Name *</Text>
               <TextInput
                 style={styles.input}
@@ -1631,7 +1714,7 @@ const styles = StyleSheet.create({
   tabToggleTextActive: { color: '#fff', fontWeight: '700' },
 
   scroll: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 90 },
+  scrollContent: { padding: 14, paddingBottom: 110 },
 
   listHeaderRow: {
     flexDirection: 'row',
@@ -1657,7 +1740,7 @@ const styles = StyleSheet.create({
   },
   image: {
     width: '100%',
-    height: 130,
+    height: 150,
   },
   cardBody: {
     padding: 14,

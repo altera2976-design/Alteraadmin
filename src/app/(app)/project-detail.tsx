@@ -13,6 +13,8 @@ import {
   Platform,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AuthImage from '../../components/AuthImage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
@@ -70,8 +72,9 @@ export default function ProjectDetailScreen() {
   const [taskPriority, setTaskPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>('Medium');
   const [taskDueDate, setTaskDueDate] = useState('');
 
+  const insets = useSafeAreaInsets();
   const [photoUrl, setPhotoUrl] = useState('');
-  const [photoAsset, setPhotoAsset] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
+  const [photoAssets, setPhotoAssets] = useState<Array<{ uri: string; name: string; mimeType: string }>>([]);
   const [photoDesc, setPhotoDesc] = useState('');
   const [photoCategory, setPhotoCategory] = useState('Progress');
 
@@ -122,7 +125,9 @@ export default function ProjectDetailScreen() {
           api.get('/employees'),
         ]);
         if (attRes?.success) setSiteAttendance(attRes.data || []);
-        if (empRes?.data?.success) setAllEmployees(empRes.data.data || []);
+        if (empRes?.data?.success) {
+          setAllEmployees(empRes.data.employees || empRes.data.data || []);
+        }
       }
     } catch (err: any) {
       console.error('Error fetching project detail:', err);
@@ -398,21 +403,23 @@ export default function ProjectDetailScreen() {
     return null;
   };
 
-  // Upload Progress Photo
+  // Upload Progress Photos (single or multiple)
   const handleUploadPhoto = async () => {
-    if (!photoAsset && !photoUrl.trim()) {
-      Alert.alert('Validation', 'Please pick a site photo or provide a photo URL.');
+    if (photoAssets.length === 0 && !photoUrl.trim()) {
+      Alert.alert('Validation', 'Please pick site photo(s) or provide a photo URL.');
       return;
     }
     try {
       setSubmitting(true);
-      if (photoAsset) {
+      if (photoAssets.length > 0) {
         const form = new FormData();
-        form.append('photo', {
-          uri: photoAsset.uri,
-          name: photoAsset.name,
-          type: photoAsset.mimeType,
-        } as any);
+        for (const asset of photoAssets) {
+          form.append('photos', {
+            uri: asset.uri,
+            name: asset.name,
+            type: asset.mimeType,
+          } as any);
+        }
         form.append('description', photoDesc.trim());
         form.append('category', photoCategory);
         await projectApi.uploadProgressPhoto(id!, form);
@@ -425,10 +432,10 @@ export default function ProjectDetailScreen() {
       }
       setPhotoModalVisible(false);
       setPhotoUrl('');
-      setPhotoAsset(null);
+      setPhotoAssets([]);
       setPhotoDesc('');
       loadProjectData();
-      Alert.alert('Success', 'Site photo uploaded to Google Drive (CRM Files)!');
+      Alert.alert('Success', 'Site photo(s) uploaded to Google Drive (CRM Files)!');
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || 'Failed to upload photo.');
     } finally {
@@ -564,7 +571,7 @@ export default function ProjectDetailScreen() {
   return (
     <View style={styles.root}>
       {/* Top Header Bar */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 12) }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backIconBtn}>
           <Ionicons name="arrow-back" size={24} color="#111" />
         </TouchableOpacity>
@@ -679,6 +686,41 @@ export default function ProjectDetailScreen() {
                 <Text style={styles.dateLabel}>Start: <Text style={styles.dateVal}>{project.startDate || '—'}</Text></Text>
                 <Text style={styles.dateLabel}>Deadline: <Text style={styles.dateVal}>{project.expectedCompletionDate || project.deadline || '—'}</Text></Text>
               </View>
+            </View>
+
+            {/* Project Cover Image + Update Option */}
+            <View style={{ marginBottom: 14, borderRadius: 12, overflow: 'hidden', backgroundColor: '#F1F5F9', position: 'relative' }}>
+              <AuthImage
+                src={project.image}
+                style={{ width: '100%', height: 180 }}
+                resizeMode="cover"
+                placeholderHeight={105}
+                placeholderText="No Cover Image"
+              />
+              {isAdmin && (
+                <TouchableOpacity
+                  style={{ position: 'absolute', right: 10, bottom: 10, backgroundColor: 'rgba(15,23,42,0.78)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                  onPress={async () => {
+                    const picked = await pickSingleImageAsset(false);
+                    if (!picked) return;
+                    try {
+                      setSubmitting(true);
+                      const form = new FormData();
+                      form.append('image', { uri: picked.uri, name: picked.name, type: picked.mimeType } as any);
+                      await projectApi.updateProject(id!, form);
+                      loadProjectData();
+                      Alert.alert('Success', 'Project cover image updated!');
+                    } catch (err: any) {
+                      Alert.alert('Error', err?.response?.data?.message || 'Failed to update cover image.');
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                >
+                  <Ionicons name="camera" size={14} color="#fff" />
+                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Update Cover</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Financial Summary (ADMIN ONLY — Hidden from Employees) */}
@@ -984,13 +1026,51 @@ export default function ProjectDetailScreen() {
             ) : (
               <View style={styles.photosGrid}>
                 {photos.map((p) => (
-                  <TouchableOpacity
-                    key={p._id}
-                    style={styles.photoItemCard}
-                    onPress={() => setPreviewImageUrl(getFullAttachmentUrl(p.photoUrl))}
-                    activeOpacity={0.85}
-                  >
-                    <Image source={buildImageSource(p.photoUrl)} style={styles.photoImg} />
+                  <View key={p._id} style={styles.photoItemCard}>
+                    <TouchableOpacity
+                      onPress={() => setPreviewImageUrl(getFullAttachmentUrl(p.photoUrl))}
+                      activeOpacity={0.85}
+                    >
+                      <AuthImage
+                        src={p.photoUrl}
+                        style={styles.photoImg}
+                        resizeMode="cover"
+                        placeholderHeight={115}
+                        placeholderText="Photo Unavailable"
+                      />
+                    </TouchableOpacity>
+                    {isAdmin && (
+                      <TouchableOpacity
+                        style={{
+                          position: 'absolute',
+                          top: 6,
+                          right: 6,
+                          backgroundColor: 'rgba(220,38,38,0.9)',
+                          borderRadius: 14,
+                          padding: 5,
+                        }}
+                        onPress={() => {
+                          Alert.alert('Delete Photo', 'Remove this project photo?', [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Delete',
+                              style: 'destructive',
+                              onPress: async () => {
+                                try {
+                                  await projectApi.deleteProjectPhoto(id!, p._id);
+                                  setPhotos((prev) => prev.filter((item) => item._id !== p._id));
+                                  loadProjectData();
+                                } catch (err: any) {
+                                  Alert.alert('Error', err?.response?.data?.message || 'Failed to delete photo.');
+                                }
+                              },
+                            },
+                          ]);
+                        }}
+                      >
+                        <Ionicons name="trash-outline" size={14} color="#fff" />
+                      </TouchableOpacity>
+                    )}
                     <View style={styles.photoMeta}>
                       <Text style={styles.photoDesc} numberOfLines={2}>
                         {p.description || 'Site Progress Photo'}
@@ -999,7 +1079,7 @@ export default function ProjectDetailScreen() {
                         By {p.uploadedByName} • {new Date(p.capturedAt).toLocaleDateString('en-IN')}
                       </Text>
                     </View>
-                  </TouchableOpacity>
+                  </View>
                 ))}
               </View>
             )}
@@ -1189,7 +1269,7 @@ export default function ProjectDetailScreen() {
                 <View key={rec._id} style={styles.attItemCard}>
                   {rec.checkInSelfie ? (
                     <Image
-                      source={{ uri: `${api.defaults.baseURL?.replace('/api', '')}/${rec.checkInSelfie}` }}
+                      source={buildImageSource(rec.checkInSelfie)}
                       style={styles.attSelfieImg}
                     />
                   ) : (
@@ -1198,10 +1278,18 @@ export default function ProjectDetailScreen() {
                     </View>
                   )}
                   <View style={{ flex: 1, marginHorizontal: 10 }}>
-                    <Text style={styles.attEmpName}>{rec.userId?.name || 'Employee'}</Text>
-                    <Text style={styles.attDateText}>
-                      {rec.date} at {rec.checkInTime ? new Date(rec.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                    <Text style={styles.attEmpName}>
+                      {rec.userId?.name || 'Employee'} {rec.userId?.employeeId ? `(${rec.userId.employeeId})` : ''}
                     </Text>
+                    <Text style={styles.attDateText}>
+                      {rec.date} • In: {rec.checkInTime ? new Date(rec.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                      {rec.checkOutTime ? ` | Out: ${new Date(rec.checkOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </Text>
+                    {rec.checkInLocation?.address ? (
+                      <Text style={{ fontSize: 11, color: '#64748B' }} numberOfLines={1}>
+                        📍 {rec.checkInLocation.address}
+                      </Text>
+                    ) : null}
                     <Text style={styles.attStatusText}>Status: {rec.status}</Text>
                   </View>
                 </View>
@@ -1489,7 +1577,7 @@ export default function ProjectDetailScreen() {
                   style={styles.uploadProofBtn}
                   onPress={async () => {
                     const a = await pickSingleImageAsset(true);
-                    if (a) setPhotoAsset(a);
+                    if (a) setPhotoAssets((prev) => [...prev, a].slice(0, 10));
                   }}
                 >
                   <Ionicons name="camera" size={18} color="#fff" />
@@ -1498,19 +1586,50 @@ export default function ProjectDetailScreen() {
                 <TouchableOpacity
                   style={[styles.uploadProofBtn, { backgroundColor: '#374151' }]}
                   onPress={async () => {
-                    const a = await pickSingleImageAsset(false);
-                    if (a) setPhotoAsset(a);
+                    try {
+                      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                      if (!perm.granted) {
+                        Alert.alert('Permission Required', 'Gallery permission is needed.');
+                        return;
+                      }
+                      const res = await ImagePicker.launchImageLibraryAsync({
+                        mediaTypes: ['images'],
+                        allowsMultipleSelection: true,
+                        selectionLimit: 10,
+                        quality: 0.75,
+                      });
+                      if (!res.canceled && res.assets?.length) {
+                        const picked = res.assets.map((asset, idx) => ({
+                          uri: asset.uri,
+                          name: asset.fileName || `site_photo_${Date.now()}_${idx}.jpg`,
+                          mimeType: asset.mimeType || 'image/jpeg',
+                        }));
+                        setPhotoAssets((prev) => [...prev, ...picked].slice(0, 10));
+                      }
+                    } catch {
+                      Alert.alert('Error', 'Could not select photos.');
+                    }
                   }}
                 >
                   <Ionicons name="images" size={18} color="#fff" />
-                  <Text style={styles.uploadProofBtnText}>Gallery</Text>
+                  <Text style={styles.uploadProofBtnText}>Gallery (Multi)</Text>
                 </TouchableOpacity>
               </View>
-              {photoAsset ? (
-                <Text style={{ fontSize: 12, color: '#15803D', marginBottom: 8 }}>
-                  ✅ Selected: {photoAsset.name} (uploads to Google Drive)
-                </Text>
-              ) : null}
+              {photoAssets.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                  {photoAssets.map((a, idx) => (
+                    <View key={`${a.uri}-${idx}`} style={{ position: 'relative', marginRight: 8 }}>
+                      <Image source={{ uri: a.uri }} style={{ width: 60, height: 60, borderRadius: 8 }} />
+                      <TouchableOpacity
+                        onPress={() => setPhotoAssets((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{ position: 'absolute', top: -6, right: -6, backgroundColor: '#fff', borderRadius: 10 }}
+                      >
+                        <Ionicons name="close-circle" size={18} color="#DC2626" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
 
               <Text style={styles.inputLabel}>Or Photo URL / Link</Text>
               <TextInput
@@ -1836,9 +1955,9 @@ const styles = StyleSheet.create({
   memberPhone: { fontSize: 11, color: '#888' },
 
   // Photos
-  photosGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  photoItemCard: { flex: 1, minWidth: 140, backgroundColor: '#fff', borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: '#eee' },
-  photoImg: { width: '100%', height: 110 },
+  photosGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
+  photoItemCard: { width: '48%', position: 'relative', backgroundColor: '#fff', borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: '#eee' },
+  photoImg: { width: '100%', height: 115 },
   photoMeta: { padding: 8 },
   photoDesc: { fontSize: 11, fontWeight: '600', color: '#222' },
   photoUploader: { fontSize: 9, color: '#888', marginTop: 4 },

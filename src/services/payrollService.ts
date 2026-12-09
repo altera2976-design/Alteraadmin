@@ -280,9 +280,44 @@ export const payrollService = {
    */
   updateEmployeeSalary: async (
     id: string,
-    payload: { salary?: number; salaryType?: string; salaryStructure?: any },
+    payload: { salary?: number; salaryType?: string; workingHours?: number; notes?: string; salaryStructure?: any },
   ): Promise<{ success: boolean; message: string; employee: any }> => {
     const res = await api.put(`/payroll/employee-salary/${id}`, payload);
+    return res.data;
+  },
+
+  getAllSalaries: async (): Promise<{ success: boolean; employees: any[] }> => {
+    const res = await api.get("/payroll/salaries");
+    return res.data;
+  },
+
+  getOvertimeRecords: async (params?: { month?: string; status?: string; userId?: string }) => {
+    const res = await api.get("/payroll/overtime", { params });
+    return res.data;
+  },
+
+  submitOvertimeRequest: async (payload: {
+    userId?: string;
+    date: string;
+    hours: number;
+    multiplier?: number;
+    reason?: string;
+    autoApprove?: boolean;
+  }) => {
+    const res = await api.post("/payroll/overtime", payload);
+    return res.data;
+  },
+
+  reviewOvertimeRequest: async (
+    id: string,
+    payload: { status: "APPROVED" | "REJECTED" | "PENDING"; hours?: number; multiplier?: number; rejectionReason?: string },
+  ) => {
+    const res = await api.patch(`/payroll/overtime/${id}/review`, payload);
+    return res.data;
+  },
+
+  syncOvertimeFromAttendance: async (month: string) => {
+    const res = await api.post("/payroll/overtime/sync-attendance", { month });
     return res.data;
   },
 };

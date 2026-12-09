@@ -34,8 +34,9 @@ const { width, height } = Dimensions.get("window");
 
 const MANUAL_STATUS_OPTIONS = [
   { value: "PRESENT", label: "Present" },
-  { value: "ABSENT", label: "Absent" },
+  { value: "LATE", label: "Late" },
   { value: "HALF_DAY", label: "Half-Day" },
+  { value: "ABSENT", label: "Absent" },
   { value: "PAID_LEAVE", label: "Paid Leave" },
   { value: "UNPAID_LEAVE", label: "Unpaid Leave" },
 ];
@@ -143,6 +144,8 @@ export default function AttendanceScreen() {
   const [manualStatus, setManualStatus] = useState("PRESENT");
   const [manualCheckIn, setManualCheckIn] = useState("09:30");
   const [manualCheckOut, setManualCheckOut] = useState("18:30");
+  const [manualWorkMode, setManualWorkMode] = useState<"ON-SITE" | "REMOTE">("ON-SITE");
+  const [manualWorkLocation, setManualWorkLocation] = useState("");
   const [manualRemarks, setManualRemarks] = useState("");
   const [manualExisting, setManualExisting] = useState<any | null>(null);
   const [isCheckingDup, setIsCheckingDup] = useState(false);
@@ -160,7 +163,7 @@ export default function AttendanceScreen() {
         attendanceApi.getTodayAttendance(),
         attendanceApi.getMyHistory(),
         attendanceApi.getGeofenceConfig(),
-        projectApi.getProjects({ status: "In Progress" }),
+        projectApi.getProjects({}),
       ]);
 
       if (todayRes?.success) {
@@ -173,7 +176,10 @@ export default function AttendanceScreen() {
         setGeofenceConfig(geofenceRes.data);
       }
       if (projRes?.success) {
-        setActiveProjects(projRes.data || []);
+        const usableProjects = (projRes.data || []).filter(
+          (p: any) => !["Completed", "Cancelled"].includes(p.status)
+        );
+        setActiveProjects(usableProjects);
       }
     } catch (error) {
       console.error("Error loading employee attendance:", error);
@@ -517,12 +523,20 @@ export default function AttendanceScreen() {
         ? String(prefillEmp?.leaveType || "").toUpperCase() === "UNPAID"
           ? "UNPAID_LEAVE"
           : "PAID_LEAVE"
-        : prefillEmp?.status && ["PRESENT", "ABSENT", "HALF_DAY"].includes(prefillEmp.status)
+        : prefillEmp?.status && ["PRESENT", "LATE", "ABSENT", "HALF_DAY"].includes(prefillEmp.status)
         ? prefillEmp.status
         : "PRESENT",
     );
-    setManualCheckIn("09:30");
-    setManualCheckOut("18:30");
+    const toHHMM = (isoOrDate: any, fallback: string) => {
+      if (!isoOrDate) return fallback;
+      const d = new Date(isoOrDate);
+      if (isNaN(d.getTime())) return fallback;
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    };
+    setManualCheckIn(toHHMM(prefillEmp?.checkInTime, "09:30"));
+    setManualCheckOut(toHHMM(prefillEmp?.checkOutTime, "18:30"));
+    setManualWorkMode(prefillEmp?.workMode === "REMOTE" ? "REMOTE" : "ON-SITE");
+    setManualWorkLocation(prefillEmp?.workLocation || prefillEmp?.checkInLocation?.address || "");
     setManualRemarks(prefillEmp?.reviewNotes || "");
     setManualExisting(null);
     setIsManualModalOpen(true);
@@ -562,13 +576,18 @@ export default function AttendanceScreen() {
 
     setIsSavingManual(true);
     try {
-      const needsTime = manualStatus === "PRESENT" || manualStatus === "HALF_DAY";
+      const needsTime =
+        manualStatus === "PRESENT" ||
+        manualStatus === "LATE" ||
+        manualStatus === "HALF_DAY";
       const res = await attendanceApi.markManualAttendance({
         userId: manualUserId,
         date: manualDate.trim(),
         status: manualStatus,
         checkInTime: needsTime ? manualCheckIn.trim() : null,
         checkOutTime: needsTime ? manualCheckOut.trim() : null,
+        workMode: manualWorkMode,
+        workLocation: manualWorkLocation.trim() || manualWorkMode,
         remarks: manualRemarks.trim(),
         allowUpdate: Boolean(manualExisting),
       });
@@ -1770,7 +1789,8 @@ export default function AttendanceScreen() {
               <View style={styles.selfiePhotoRow}>
                 <View style={styles.selfieImageBox}>
                   <Text style={styles.selfieBoxLabel}>Check In Selfie</Text>
-                  {selectedReviewItem?.attendanceId ? (
+                  {selectedReviewItem?.attendanceId &&
+                  selectedReviewItem?.checkInSelfie ? (
                     <Image
                       source={{
                         uri: attendanceApi.getSelfieUrl(
@@ -1846,9 +1866,12 @@ export default function AttendanceScreen() {
                 </Text>
               </View>
               <View style={styles.detailDataRow}>
-                <Text style={styles.detailDataLabel}>Location:</Text>
+                <Text style={styles.detailDataLabel}>Work Mode / Location:</Text>
                 <Text style={styles.detailDataVal} numberOfLines={2}>
-                  {selectedReviewItem?.checkInLocation?.address || "On-site"}
+                  {selectedReviewItem?.workMode || "ON-SITE"} —{" "}
+                  {selectedReviewItem?.workLocation ||
+                    selectedReviewItem?.checkInLocation?.address ||
+                    "On-site"}
                 </Text>
               </View>
               {selectedReviewItem?.distance !== null &&
@@ -2073,7 +2096,9 @@ export default function AttendanceScreen() {
                 ))}
               </View>
 
-              {(manualStatus === "PRESENT" || manualStatus === "HALF_DAY") && (
+              {(manualStatus === "PRESENT" ||
+                manualStatus === "LATE" ||
+                manualStatus === "HALF_DAY") && (
                 <View style={{ flexDirection: "row", gap: 12, marginTop: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.fieldSectionTitle}>Check-in Time</Text>
@@ -2095,6 +2120,38 @@ export default function AttendanceScreen() {
                   </View>
                 </View>
               )}
+
+              <Text style={styles.fieldSectionTitle}>Work Mode *</Text>
+              <View style={styles.statusOptionsRow}>
+                {(["ON-SITE", "REMOTE"] as const).map((wm) => (
+                  <TouchableOpacity
+                    key={wm}
+                    style={[
+                      styles.choiceBtn,
+                      manualWorkMode === wm && styles.choiceBtnActive,
+                    ]}
+                    onPress={() => setManualWorkMode(wm)}
+                  >
+                    <Text
+                      style={[
+                        styles.choiceBtnText,
+                        manualWorkMode === wm && styles.choiceBtnTextActive,
+                      ]}
+                    >
+                      {wm}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.fieldSectionTitle}>Work Location (Optional)</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="e.g., Client Site Gurugram / WFH"
+                value={manualWorkLocation}
+                onChangeText={setManualWorkLocation}
+                placeholderTextColor="#9CA3AF"
+              />
 
               <Text style={styles.fieldSectionTitle}>Remarks / Reason</Text>
               <TextInput

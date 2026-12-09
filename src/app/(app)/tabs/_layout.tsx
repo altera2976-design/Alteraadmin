@@ -1,9 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Tabs, useNavigation } from "expo-router";
-import { Image, Platform, TouchableOpacity, View } from "react-native";
+import { Tabs, useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import { Image, Platform, Text, TouchableOpacity, View } from "react-native";
+import { io } from "socket.io-client";
 import { THEME } from "../../../constants/theme";
 
+import { API_URL } from "../../../constants/config";
 import { useAuth } from "../../../context/AuthContext";
+import { projectApi } from "../../../services/projectApi";
+
+const SOCKET_URL = API_URL.replace(/\/api\/?$/, "");
 
 function DrawerMenuButton() {
   const navigation = useNavigation<any>();
@@ -30,6 +36,34 @@ function DrawerMenuButton() {
 
 export default function TabsLayout() {
   const { user } = useAuth();
+  const router = useRouter();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const refreshUnread = useCallback(async () => {
+    try {
+      const res = await projectApi.getMyNotifications();
+      setUnreadCount(typeof res?.unreadCount === "number" ? res.unreadCount : 0);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshUnread();
+    let socket: ReturnType<typeof io> | null = null;
+    try {
+      socket = io(SOCKET_URL, { transports: ["websocket", "polling"], autoConnect: true });
+      socket.on("notification:new", () => {
+        refreshUnread();
+      });
+    } catch {
+      // non-blocking
+    }
+    return () => {
+      if (socket) socket.disconnect();
+    };
+  }, [refreshUnread]);
+
   const userRole = (user as any)?.role;
   const isAdmin =
     userRole === "ADMIN" ||
@@ -56,23 +90,36 @@ export default function TabsLayout() {
         },
         headerLeft: () => <DrawerMenuButton />,
         headerRight: () => (
-          <TouchableOpacity style={{ marginRight: 16 }}>
+          <TouchableOpacity
+            onPress={() => router.push("/(app)/notifications" as any)}
+            style={{ marginRight: 16 }}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
             <Ionicons
               name="notifications-outline"
               size={24}
               color={THEME.colors.primary}
             />
-            <View
-              style={{
-                position: "absolute",
-                top: 0,
-                right: 0,
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: THEME.colors.primary,
-              }}
-            />
+            {unreadCount > 0 && (
+              <View
+                style={{
+                  position: "absolute",
+                  top: -4,
+                  right: -6,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  paddingHorizontal: 3,
+                  backgroundColor: THEME.colors.primary,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: "#fff", fontSize: 9, fontWeight: "700" }}>
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </Text>
+              </View>
+            )}
           </TouchableOpacity>
         ),
         tabBarActiveTintColor: THEME.colors.primary,
