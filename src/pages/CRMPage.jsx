@@ -259,6 +259,22 @@ export default function CRMPage() {
     }
   };
 
+  const handleDeleteLead = async (lead) => {
+    if (!lead?._id) return;
+    if (!window.confirm(`Delete lead ${lead.leadNumber || ''} (${lead.name})? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      setError('');
+      await api.delete(`/crm/leads/${lead._id}`);
+      setLeads((prev) => prev.filter((item) => item._id !== lead._id));
+      setSuccess(`Lead ${lead.name} deleted successfully!`);
+      fetchCRMData(false);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to delete lead.');
+    }
+  };
+
   const handleConvertLead = async () => {
     if (!selectedLead) return;
     try {
@@ -674,6 +690,21 @@ export default function CRMPage() {
                                 title="Schedule Follow-up"
                               >
                                 📞
+                              </button>
+                            )}
+                            {canDeleteLead && (
+                              <button
+                                className="btn btn-secondary"
+                                style={{
+                                  ...styles.actionBtnIcon,
+                                  color: '#B91C1C',
+                                  borderColor: '#FECACA',
+                                  background: '#FEF2F2',
+                                }}
+                                onClick={() => handleDeleteLead(lead)}
+                                title="Delete Lead"
+                              >
+                                🗑️
                               </button>
                             )}
                           </div>
