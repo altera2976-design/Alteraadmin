@@ -5,6 +5,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import api, { SOCKET_URL } from '../services/api';
 import { openDriveFileAuthenticated } from '../services/pdfHtmlRenderer';
+import { exportLeadsToCsv } from '../utils/csvExport';
 
 export default function CRMPage() {
   const { user, isSuperAdmin } = useAuth();
@@ -563,16 +564,33 @@ export default function CRMPage() {
               </button>
             </div>
 
-            {canCreateLead && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <button
-                className="btn btn-primary"
-                onClick={() => setShowAddLeadModal(true)}
+                className="btn btn-secondary"
+                onClick={() => {
+                  const exported = exportLeadsToCsv(leads);
+                  if (!exported) setError('No leads available to download.');
+                  else setSuccess(`Downloaded ${leads.length} lead(s) as CSV.`);
+                }}
+                disabled={loading || leads.length === 0}
                 style={{ height: 38 }}
+                title="Download current leads as Excel-compatible CSV"
               >
-                <span>➕</span>
-                <span>New Lead</span>
+                <span>📥</span>
+                <span>Download CSV</span>
               </button>
-            )}
+
+              {canCreateLead && (
+                <button
+                  className="btn btn-primary"
+                  onClick={() => setShowAddLeadModal(true)}
+                  style={{ height: 38 }}
+                >
+                  <span>➕</span>
+                  <span>New Lead</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (

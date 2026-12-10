@@ -4,6 +4,7 @@ import AdminAppLayout from '../layouts/AdminAppLayout';
 import Admin403 from '../components/Admin403';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
+import { exportLeadsToCsv } from '../../utils/csvExport';
 
 export default function AdminCRMPage({ activeTab = 'leads', leadId = null }) {
   const navigate = useNavigate();
@@ -235,11 +236,30 @@ export default function AdminCRMPage({ activeTab = 'leads', leadId = null }) {
               </select>
             </div>
 
-            {canCreateLead && (
-              <button onClick={() => setShowAddModal(true)} style={styles.primaryBtn}>
-                + Add New Lead
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => {
+                  if (!exportLeadsToCsv(filteredLeads)) {
+                    alert('No leads available to download.');
+                  }
+                }}
+                disabled={loading || filteredLeads.length === 0}
+                style={{
+                  ...styles.secondaryBtn,
+                  opacity: loading || filteredLeads.length === 0 ? 0.5 : 1,
+                  cursor: loading || filteredLeads.length === 0 ? 'not-allowed' : 'pointer',
+                }}
+                title="Download filtered leads as CSV"
+              >
+                📥 Download CSV
               </button>
-            )}
+
+              {canCreateLead && (
+                <button onClick={() => setShowAddModal(true)} style={styles.primaryBtn}>
+                  + Add New Lead
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Table */}
