@@ -5,6 +5,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
 import api, { SOCKET_URL } from '../services/api';
 import { openDriveFileAuthenticated } from '../services/pdfHtmlRenderer';
+import { exportLeadsToCsv } from '../utils/csvExport';
 
 export default function CRMPage() {
   const { user, isSuperAdmin } = useAuth();
@@ -256,6 +257,22 @@ export default function CRMPage() {
       fetchCRMData(false);
     } catch (err) {
       setError(err?.response?.data?.message || 'Failed to delete CRM file.');
+    }
+  };
+
+  const handleDeleteLead = async (lead) => {
+    if (!lead?._id) return;
+    if (!window.confirm(`Delete lead ${lead.leadNumber || ''} (${lead.name})? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      setError('');
+      await api.delete(`/crm/leads/${lead._id}`);
+      setLeads((prev) => prev.filter((item) => item._id !== lead._id));
+      setSuccess(`Lead ${lead.name} deleted successfully!`);
+      fetchCRMData(false);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to delete lead.');
     }
   };
 
@@ -547,16 +564,33 @@ export default function CRMPage() {
               </button>
             </div>
 
-            {canCreateLead && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <button
-                className="btn btn-primary"
-                onClick={() => setShowAddLeadModal(true)}
+                className="btn btn-secondary"
+                onClick={() => {
+                  const exported = exportLeadsToCsv(leads);
+                  if (!exported) setError('No leads available to download.');
+                  else setSuccess(`Downloaded ${leads.length} lead(s) as CSV.`);
+                }}
+                disabled={loading || leads.length === 0}
                 style={{ height: 38 }}
+                title="Download current leads as Excel-compatible CSV"
               >
-                <span>➕</span>
-                <span>New Lead</span>
+                <span>📥</span>
+                <span>Download CSV</span>
               </button>
-            )}
+
+              {canCreateLead && (
+                <button
+                  className="btn btn-primary"
+                  onClick={() => setShowAddLeadModal(true)}
+                  style={{ height: 38 }}
+                >
+                  <span>➕</span>
+                  <span>New Lead</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -674,6 +708,21 @@ export default function CRMPage() {
                                 title="Schedule Follow-up"
                               >
                                 📞
+                              </button>
+                            )}
+                            {canDeleteLead && (
+                              <button
+                                className="btn btn-secondary"
+                                style={{
+                                  ...styles.actionBtnIcon,
+                                  color: '#B91C1C',
+                                  borderColor: '#FECACA',
+                                  background: '#FEF2F2',
+                                }}
+                                onClick={() => handleDeleteLead(lead)}
+                                title="Delete Lead"
+                              >
+                                🗑️
                               </button>
                             )}
                           </div>
